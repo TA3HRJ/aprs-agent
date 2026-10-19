@@ -7,6 +7,12 @@ before anyone wrote it down.
 Entries are appended, never rewritten. A finding that turns out to be mistaken
 gets a correction line, not a deletion — see F-2026-08-12-07 for why.
 
+Other stations are not named. Callsigns other than this project's own appear
+as `STNnnn` pseudonyms, one per base callsign with the SSID kept, so that
+"several SSIDs of one station" still reads as such (replaced 2026-10-19). New
+entries follow the same rule. Public services cited as sources keep their
+names.
+
 ---
 
 ## How a finding gets made
@@ -5713,7 +5719,7 @@ v3.2.115 on six of its assertions.**
 
 ### Also seen, not changed
 
-`STN116-5` asked *"Propagation near me"* and *"Who is km6yfk"*. The first was
+`STN116-5` asked *"Propagation near me"* and *"Who is stn117"*. The first was
 refused for want of live data by a program whose own map draws propagation
 openings; the second was refused as a third-party lookup two minutes after the
 weather answer had disclosed that same station's callsign, distance and
