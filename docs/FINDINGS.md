@@ -8929,3 +8929,46 @@ not looked at.
 Check: `check_locator_roundtrip`, seen failing on v3.3.17 (20,010 of
 20,010) and on three mutations: corner instead of centre, eight characters
 out, and no guard on half-typed input.
+
+---
+
+## F-2026-11-29-03 — the beacon form took only APRS text, and 38.9999999° came out as 3860.00N
+
+**Fixed in v3.3.19.**
+
+**Asked:** the operator, comparing the beacon's `3827.70N 02706.07E` with a
+map showing 38.461731, 27.101139: what type are our coordinates, why do
+they differ, what would make them universal.
+
+**Answer measured.**
+- **Same datum:** both are WGS84. APRS writes degrees and decimal minutes (DDMM.mm), maps write decimal degrees. Ours in decimal degrees is 38.461667, 27.101167.
+- **The 7 m:** two causes.
+  - APRS carries 0.01′, which here is 18.5 m of latitude and 14.5 m of longitude.
+  - The beacon sends the centre of KM38NL20DT, while the map shows the point clicked. That square is about 30 m × 19 m, and both points lie inside it.
+
+**Fault 1, the input.** The form accepted only the APRS form. A position
+copied from a map had to be converted by hand. Typed into the latitude field,
+it was misread on every keystroke: `pLat("38.461731")` gives 38.0077°.
+
+**Fault 2, found in the same look.** `aprsLat()` and `aprsLon()` rounded
+only the minutes, so a value within 0.005′ below a whole degree came out with
+60 minutes. `aprsLat(38.9999999)` gave `3860.00N`, which is not a valid
+position.
+
+**Fix.**
+- `ddPair()` reads a pair the way maps write it: comma or space, N/S/E/W, a minus sign, a degree sign. `dd1()` reads one value for its own field.
+- Lat, lon and locator turn a pasted pair into the APRS form on `change`. Both fields and the locator are filled.
+- A readout under the fields shows the decimal degrees of what will be sent.
+- `aprsLat()` and `aprsLon()` now round the whole value to 0.01′ before splitting it.
+- APRS text (four or five digits before the point) is never read as degrees.
+
+**Offered, not chosen:** the operator took the decimal-degree input only.
+- `!DAO!`, which adds about 1.8 m of resolution.
+- The compressed position format, which goes below 1 m.
+
+For a fixed home station both mostly add exposure, not use.
+
+Check: `check_decimal_degrees`, seen failing on v3.3.18 (7 problems) and with
+the old `aprsLat` alone (3860.00N). Tried in the local panel, in both
+languages: a pasted pair into lat and into locator, and a single `-70.5` into
+lon.
