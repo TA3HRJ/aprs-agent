@@ -9128,3 +9128,23 @@ the web GUI: the two did not seem to speak the same format.
 **Check:** `check_public_site`, item 6. It fails on v3.3.22 with four problems: no title and no description, with and without a base URL. It also requires that the admin panel's title is unchanged.
 
 The landing site's changes from the same review live in the site repo: English text in the HTML, JSON-LD, sitemap dates from git, the bridge dialogs after the footer.
+
+---
+
+## F-2026-11-30-01 — the beacon's status text had no field in the web panel
+
+**Fixed in v3.3.24.**
+
+**Reported by:** the operator, going to change the beacon's status after the comment, finding no status field in the panel.
+
+**Measured.**
+- The beacon has sent `status_text` as a separate status packet after each beacon since it was added. aprs.fi shows it as "Last status".
+- The panel had no field for it. Only an edit of the config file could change it.
+- A Save kept the value, because the form saves only the keys it posts (`apply_partial`). So nothing was lost, but nothing could be changed either.
+- In the same look, the AI gateway's own `status_text` has no panel field either. It was not changed in this release.
+
+**Fix.** A Status field under Comment, limited to the 62 characters the beacon sends, with an EN/TR hint. It is filled on load and posted on Save. HELP has a row for it in both languages.
+
+**Check:** `check_beacon_form`. Every key of the fixed_beacon section in `config.DEFAULTS` must be posted by Save and filled on load. It failed on v3.3.23 with 5 problems.
+
+**Tried in the local panel:** typed a status and saved. The config file held it, and after a reload the field showed it.

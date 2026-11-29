@@ -372,6 +372,13 @@ if(t==="dark"){var m=document.querySelector('meta[name="theme-color"]');if(m)m.c
         <td><span class="badge opt">İsteğe bağlı</span></td>
       </tr>
       <tr>
+        <td><span class="field-name">Status</span></td>
+        <td>Her beacon'dan sonra ayrı bir status paketi olarak gider; aprs.fi bunu <em>Last status</em> satırında gösterir.
+            Açıklama istasyonun ne olduğunu, status kimin işlettiğini söyleyebilir. En çok 62 karakter; boş bırakılırsa gönderilmez.
+            Örnek: <code>Operated by TA1ABC</code></td>
+        <td><span class="badge opt">İsteğe bağlı</span></td>
+      </tr>
+      <tr>
         <td><span class="field-name">Gönderim aralığı (dakika)</span></td>
         <td>Kaç dakikada bir konum gönderileceği. Önerilen: <code>15</code> dakika.</td>
         <td><span class="badge opt">İsteğe bağlı</span></td>
@@ -1398,6 +1405,13 @@ if(t==="dark"){var m=document.querySelector('meta[name="theme-color"]');if(m)m.c
         <td><span class="field-name">Beacon comment</span></td>
         <td>Short text shown next to your callsign on maps.
             Example: <code>TA1ABC Home Station</code></td>
+        <td><span class="badge opt">Optional</span></td>
+      </tr>
+      <tr>
+        <td><span class="field-name">Status</span></td>
+        <td>Sent as a separate status packet after each beacon; aprs.fi shows it as <em>Last status</em>.
+            The comment can say what the station is, the status who runs it. Up to 62 characters; left empty, none is sent.
+            Example: <code>Operated by TA1ABC</code></td>
         <td><span class="badge opt">Optional</span></td>
       </tr>
       <tr>
