@@ -15,7 +15,8 @@ What must hold (runs the page's own functions under node):
      "38.461731N 27.101139E", "-33.8688, 151.2093", with a degree sign -
      reads as that latitude and longitude
   2. APRS text (3827.70N, 02706.07E) and nonsense are not read as degrees
-  3. one value on its own reads as degrees for its own field only
+  3. one value on its own reads as degrees for its own field only, and
+     APRS text in one field is read as APRS (geo1, v3.3.22)
   4. the operator's map point becomes 3827.70N 02706.07E
   5. minutes never reach 60: 38.9999999 is 3900.00N, 27.9999999 is
      02800.00E, -0.0000001 is 0000.00S
@@ -34,7 +35,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NAMES = ("aprsLat", "aprsLon", "pLat", "pLon", "ddPair", "dd1")
+NAMES = ("aprsLat", "aprsLon", "pLat", "pLon", "ddPair", "geo1")
 
 JS = r"""
 const fail = [];
@@ -52,12 +53,13 @@ for (const [s, la, lo] of [["38.461731, 27.101139", 38.461731, 27.101139],
 for (const s of ["3827.70N 02706.07E", "3827.70N", "02706.07E", "KM38nl20dt", "", "abc",
                  "91, 10", "10, 181", "38.4.6, 27.1"])
   if (ddPair(s) !== null) fail.push("ddPair(" + s + ") should be null: " + JSON.stringify(ddPair(s)));
-if (!near(dd1("38.461731", true), 38.461731)) fail.push("dd1 lat");
-if (!near(dd1("27.101139", false), 27.101139)) fail.push("dd1 lon");
-if (!near(dd1("70.5W", false), -70.5)) fail.push("dd1 70.5W");
-if (dd1("3827.70N", true) !== null) fail.push("dd1 took APRS lat");
-if (dd1("02706.07E", false) !== null) fail.push("dd1 took APRS lon");
-if (dd1("127.5", true) !== null) fail.push("dd1 took 127.5 as a latitude");
+if (!near(geo1("38.461731", true), 38.461731)) fail.push("geo1 lat");
+if (!near(geo1("27.101139", false), 27.101139)) fail.push("geo1 lon");
+if (!near(geo1("70.5W", false), -70.5)) fail.push("geo1 70.5W");
+// APRS text is read as APRS (since v3.3.22), never as 3827 degrees
+if (!near(geo1("3827.70N", true), 38 + 27.7 / 60)) fail.push("geo1 APRS lat " + geo1("3827.70N", true));
+if (!near(geo1("02706.07E", false), 27 + 6.07 / 60)) fail.push("geo1 APRS lon " + geo1("02706.07E", false));
+if (geo1("127.5", true) !== null) fail.push("geo1 took 127.5 as a latitude");
 const op = ddPair("38.461731, 27.101139");
 const got = op && (aprsLat(op.lat) + " " + aprsLon(op.lon));
 if (got !== "3827.70N 02706.07E") fail.push("operator's point -> " + got);

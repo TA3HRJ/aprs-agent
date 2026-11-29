@@ -344,7 +344,9 @@ if(t==="dark"){var m=document.querySelector('meta[name="theme-color"]');if(m)m.c
         <td><span class="field-name">Enlem / Boylam</span></td>
         <td>QTH Locator girmek yerine doğrudan da yazabilirsiniz.<br>
             Format: <code>3826.25N</code> / <code>02707.50E</code> (derece ve ondalıklı dakika, WGS84).<br>
-            Haritadan kopyalanan ondalık dereceyi de yapıştırabilirsiniz: <code>38.461731, 27.101139</code>; alandan çıkınca APRS biçimine çevrilir, karşılığı altında ondalık derece olarak görünür.</td>
+            Haritadan kopyalanan ondalık dereceyi de yapıştırabilirsiniz: <code>38.461731, 27.101139</code>; alandan çıkınca APRS biçimine çevrilir.<br>
+            YAAC'ın ve GPS cihazlarının yazdığı derece-dakika da olur, ondalık virgül ya da noktayla: <code>38 27,70 N</code>, <code>38°27,70'N</code>, <code>N 38° 27.700</code>; derece-dakika-saniye de: <code>38°27'42"N</code>. Enlem ve boylam tek alana birlikte de yapıştırılabilir.<br>
+            Alanların altında aynı konum üç biçimde görünür: ondalık derece, YAAC'ın derece-dakikası, derece-dakika-saniye. Form böylece küçük bir dönüştürücü olarak da kullanılabilir.</td>
         <td><span class="badge req">Zorunlu</span></td>
       </tr>
       <tr>
@@ -357,7 +359,10 @@ if(t==="dark"){var m=document.querySelector('meta[name="theme-color"]');if(m)m.c
         <td><span class="field-name">Sembol</span></td>
         <td><strong>Sembol Seç…</strong> butonuyla haritada görünmek istediğiniz
             simgeyi seçin. Ev için <code>-</code>, araba için <code>&gt;</code>,
-            hava istasyonu için <code>_</code> kullanılır.</td>
+            hava istasyonu için <code>_</code> kullanılır.<br>
+            Web panelde iki kutu var: soldaki tablo (<code>/</code> ana, <code>\</code> yedek), sağdaki simge.
+            Yedek tablodaki bir simgenin üstüne harf ya da rakam basmak (overlay) için <code>\</code> yerine o karakteri yazın:
+            <code>I</code> ve <code>&amp;</code> üstünde I olan iGate karosudur. iGate simgesini yalnızca gerçekten RF↔IS geçiren istasyona verin.</td>
         <td><span class="badge req">Zorunlu</span></td>
       </tr>
       <tr>
@@ -1368,7 +1373,9 @@ if(t==="dark"){var m=document.querySelector('meta[name="theme-color"]');if(m)m.c
         <td><span class="field-name">Latitude / Longitude</span></td>
         <td>You can enter these directly instead of using QTH Locator.<br>
             Format: <code>3826.25N</code> / <code>02707.50E</code> (degrees and decimal minutes, WGS84).<br>
-            You can also paste decimal degrees copied from a map: <code>38.461731, 27.101139</code>; on leaving the field it turns into the APRS form, with the decimal degrees shown below.</td>
+            You can also paste decimal degrees copied from a map: <code>38.461731, 27.101139</code>; on leaving the field it turns into the APRS form.<br>
+            Degrees and minutes as YAAC and GPS units write them work too, with a decimal comma or point: <code>38 27,70 N</code>, <code>38°27.70'N</code>, <code>N 38° 27.700</code>; so do degrees, minutes, seconds: <code>38°27'42"N</code>. Latitude and longitude can also be pasted together into one field.<br>
+            Below the fields the same position is shown three ways: decimal degrees, YAAC's degrees and minutes, and degrees, minutes, seconds, so the form also works as a small converter.</td>
         <td><span class="badge req">Required</span></td>
       </tr>
       <tr>
@@ -1381,7 +1388,10 @@ if(t==="dark"){var m=document.querySelector('meta[name="theme-color"]');if(m)m.c
         <td><span class="field-name">Symbol</span></td>
         <td>Click <strong>Choose Symbol…</strong> to pick an icon for the map.
             Common choices: House (<code>-</code>), Car (<code>&gt;</code>),
-            Weather Station (<code>_</code>).</td>
+            Weather Station (<code>_</code>).<br>
+            The web panel has two boxes: the table on the left (<code>/</code> primary, <code>\</code> alternate), the symbol on the right.
+            To print a letter or digit on an alternate-table symbol (an overlay), put that character in place of <code>\</code>:
+            <code>I</code> with <code>&amp;</code> is the iGate diamond with an I. Give an iGate symbol only to a station that really gates RF↔IS.</td>
         <td><span class="badge req">Required</span></td>
       </tr>
       <tr>

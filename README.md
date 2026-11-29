@@ -246,13 +246,14 @@ enabled  = true
 ssid     = "YOUR_CALLSIGN-5"
 lat      = "4100.00N"          # Latitude:  DDMM.MMN
 lon      = "02900.00E"         # Longitude: DDDMM.MME
-symbol_table = "/"
+symbol_table = "/"             # "/" primary, "\\" alternate, or an overlay A-Z/0-9 ("I" + "&" = iGate)
 symbol       = "-"             # Use the GUI symbol picker for a visual list
 comment  = "My APRS station"
 beacon_interval_mins = 15
 ```
 
 > 💡 In the GUI, enter your **QTH Locator** (e.g. `KM38nk`) and lat/lon fills automatically.
+> The web panel also reads a position as YAAC, a GPS unit or a map writes it (`38 27,70 N`, `N 38° 27.700`, `38°27'42"N`, `38.461731, 27.101139`), turns it into the APRS form, and shows it in all three forms below the fields.
 
 ### Turkey Repeaters DB
 

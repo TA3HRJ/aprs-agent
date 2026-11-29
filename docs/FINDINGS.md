@@ -9070,3 +9070,43 @@ Stop: the new beacon went out within a second, the server saw one login
 only, and the log said "Applied to the running agent, no restart:
 fixed_beacon". A callsign change was answered with "Takes effect only after
 Stop and Start: callsign".
+
+---
+
+## F-2026-11-29-06 — the beacon form took no position as YAAC writes it, and the symbol table went on air unchecked
+
+**Fixed in v3.3.22.**
+
+**Asked:** the operator, setting the same station position in YAAC and in
+the web GUI: the two did not seem to speak the same format.
+
+**Measured on v3.3.21.**
+- Same format, written differently. YAAC shows degrees and decimal minutes in separate boxes with a decimal comma (38° 27,70' N); APRS text is the same numbers run together (3827.70N).
+- The form read only APRS text and decimal degrees.
+  - `38 27,70 N` was not converted at all.
+  - `3827,70N` reached the server and was refused.
+  - A GPS unit's `N 38° 27.700` and a DMS `38°27'42"N` were not read either.
+- `symbol_table` and `symbol` were sent as typed. A lower-case overlay (`i` with `&`), two characters, or an empty symbol made a packet no map draws. The form gave no word on overlays.
+- In the same look, YAAC held 3827.29N 02706.44E, the previous home's KM38nk, about 930 m from the beacon. The operator updated it.
+- Correction to my own advice on the way: I suggested the agent's beacon could take YAAC's `I&` iGate symbol. It should not, because the agent's beacon is TCPIP-only and gates nothing.
+- Co-located stations are offset by a few tens of metres on purpose, so the map does not stack them. That is a custom, not an error.
+
+**Fix.**
+- `geo1()` reads one coordinate as APRS text, decimal degrees, degrees and decimal minutes, or degrees, minutes, seconds.
+  - A comma inside one value is a decimal comma.
+  - The hemisphere may come first or last, and must suit the field.
+  - Minutes or seconds of 60 and a fraction before the last part are refused.
+- `geoPair()` splits a pasted pair at its hemisphere letters, latitude first.
+- Below the fields the position is shown as decimal degrees, YAAC's degrees and minutes, and DMS, with a decimal comma in Turkish. The form doubles as a converter.
+- A hint under Symbol explains the table and the overlay. The table is upper-cased on Save.
+- The beacon refuses a table other than `/`, `\` or A-Z/0-9, and a symbol other than one printable character. Through live apply a refused section keeps the running one.
+
+**Check:** `check_coord_forms`.
+- Seen failing on v3.3.21 with 19 problems.
+- Catches six mutations: no decimal comma, no hemisphere check, seconds ignored, no 60-minute guard, prefix-style pairs split wrong, lower-case table accepted.
+- `check_decimal_degrees` was updated for `geo1`, which replaced `dd1`.
+
+**Tried in the local panel:**
+- `38 27,70 N` and `27°06,07'E` became 3827.70N 02706.07E, with locator KM38nl20dt.
+- `N 38° 27.290 E 027° 06.440` pasted into the latitude field filled both fields.
+- In Turkish the readout showed `38° 27,70' N  27° 06,07' E`.

@@ -12,7 +12,8 @@ Configuration fields in aprsconfig.toml:
   ssid              = Your callsign + SSID, e.g. "N0CALL-10"
   lat               = Latitude in APRS format: DDMM.MMN, e.g. "4100.00N"
   lon               = Longitude in APRS format: DDDMM.MME, e.g. "02900.00E"
-  symbol_table      = '/' for primary table, '\\' for alternate table
+  symbol_table      = '/' for primary table, '\\' for alternate table, or an
+                      overlay (A-Z, 0-9) in place of '\\', e.g. 'I' with '&'
   symbol            = Symbol character, e.g. '-' (house), '>' (car)
   comment           = Short text shown on APRS maps
   beacon_interval_mins = How often to send, in minutes
@@ -33,6 +34,8 @@ from config import TOCALL
 
 _LAT = re.compile(r"^([0-9 ]{2})([0-9 ]{2})\.[0-9 ]{2}[NS]$")
 _LON = re.compile(r"^([0-9 ]{3})([0-9 ]{2})\.[0-9 ]{2}[EW]$")
+_TABLE = re.compile(r"^[/\\A-Z0-9]$")
+_SYMBOL = re.compile(r"^[!-~]$")
 
 
 def _on_air(cfg: dict) -> dict:
@@ -98,6 +101,16 @@ class FixedBeacon(Extension):
             mn = int(mins.replace(" ", "0"))
             if mn >= 60 or d > top or (d == top and mn > 0):
                 raise ValueError(f"Fixed beacon: {what} out of range")
+        # The table character went on air as typed: a lower-case overlay or a
+        # second character makes a packet no map draws (F-2026-11-29-06).
+        tbl = cfg.get("symbol_table", "/")
+        sym = cfg.get("symbol", "-")
+        if not _TABLE.fullmatch(tbl):
+            raise ValueError(f"Fixed beacon: symbol_table {tbl!r} is not "
+                             "/, \\ or an overlay A-Z, 0-9")
+        if not _SYMBOL.fullmatch(sym):
+            raise ValueError(f"Fixed beacon: symbol {sym!r} is not one "
+                             "printable character")
 
     @property
     def name(self) -> str:
