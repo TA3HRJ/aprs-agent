@@ -8972,3 +8972,28 @@ Check: `check_decimal_degrees`, seen failing on v3.3.18 (7 problems) and with
 the old `aprsLat` alone (3860.00N). Tried in the local panel, in both
 languages: a pasted pair into lat and into locator, and a single `-70.5` into
 lon.
+
+---
+
+## F-2026-11-29-04 — a six-character locator came back as ten
+
+**Fixed in v3.3.20.**
+
+**Reported by:** the operator, an hour after v3.3.18. "KM38nl" came back as
+"KM38nl55aa" after Save. Someone who meant a wide square would take that
+for a typing error.
+
+**Cause.** The locator was not stored. The form rebuilt it from the saved
+lat/lon, which v3.3.18 made the centre of the square typed, so the rebuilt
+locator always had ten characters. For a six-character square the extra
+four are the middle of it ("55aa"), a precision nobody entered.
+
+**Fix.** Save sends the locator as typed (`fixed_beacon.locator`, display
+only; the beacon still sends lat/lon). On load `bcnLocShown()` shows the
+saved locator at its own length while the saved position still lies inside
+it, normalised to the usual case (KM38nl20dt). A position changed some other
+way (lat/lon typed, the file edited) shows its own ten characters.
+
+Check: `check_locator_roundtrip` rule 5, seen failing on v3.3.19 (no
+`bcnLocShown`) and with the shown locator always ten characters (4
+problems). Tried in the local panel: KM38nl, Save, reload, KM38nl.

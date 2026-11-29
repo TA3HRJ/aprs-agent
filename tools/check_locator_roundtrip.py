@@ -18,6 +18,10 @@ What must hold (runs the page's own functions under node):
   3. m2ll() returns the centre of the square typed, not a corner
   4. a half-typed locator (7 or 9 characters, a bad letter) changes nothing:
      m2ll() returns null
+  5. the locator is saved as typed, and on reload it is shown at the length
+     typed (KM38nl stays KM38nl, not KM38nl55aa) while the saved position is
+     inside it; a position edited elsewhere shows its own ten characters
+     (F-2026-11-29-04)
 
 Usage:  python tools/check_locator_roundtrip.py
 Exit code 1 on failure.
@@ -32,7 +36,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NAMES = ("latlon2m", "m2ll", "aprsLat", "aprsLon", "pLat", "pLon")
+NAMES = ("latlon2m", "m2ll", "aprsLat", "aprsLon", "pLat", "pLon", "bcnLocShown")
 
 JS = r"""
 const out = {fail: [], checked: 0};
@@ -63,6 +67,18 @@ if (!c || Math.abs(c.lat - 38.5) > 1e-9 || Math.abs(c.lon - 27) > 1e-9)
   out.fail.push("m2ll(KM38) is not the centre 38.5, 27: " + JSON.stringify(c));
 for (const g of ["KM38NL2", "KM38NL20D", "KM38ZZ", "K", "ZZ00"])
   if (m2ll(g) !== null) out.fail.push("half-typed " + g + " gave " + JSON.stringify(m2ll(g)));
+function shown(typed, saveAs) {
+  const ll = m2ll(saveAs || typed);
+  return bcnLocShown(typed, pLat(aprsLat(ll.lat)), pLon(aprsLon(ll.lon)));
+}
+for (const [typed, want] of [["KM38nl", "KM38nl"], ["KM38", "KM38"], ["km38NL20", "KM38nl20"],
+                             ["KM38NL20DT", "KM38nl20dt"], ["JO65", "JO65"]])
+  if (shown(typed) !== want) out.fail.push("typed " + typed + " shown back as " + shown(typed));
+const moved = shown("KM38nl", "JO65ab12cd");
+if (!moved.startsWith("JO65ab12") || moved.length !== 10)
+  out.fail.push("saved locator KM38nl kept for a position in JO65: " + moved);
+if (bcnLocShown("", pLat("3827.70N"), pLon("02706.07E")) !== "KM38nl20dt")
+  out.fail.push("no saved locator: " + bcnLocShown("", pLat("3827.70N"), pLon("02706.07E")));
 console.log(JSON.stringify(out));
 """
 
@@ -80,6 +96,11 @@ def main() -> int:
             print(f"FAIL: function {n} not found in static/index.html")
             return 1
         src.append(m.group(0))
+    for what, needle in (("Save sends the locator", "locator:$('f-bcn-locator').value.trim()"),
+                         ("load shows the saved locator", "bcnLocShown(b.locator,bla,blo)")):
+        if needle not in html:
+            print(f"FAIL: missing: {what}")
+            return 1
     r = subprocess.run([node, "-e", "\n".join(src) + JS], capture_output=True,
                        text=True, timeout=120)
     if r.returncode != 0:

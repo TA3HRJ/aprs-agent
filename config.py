@@ -21,7 +21,7 @@ from typing import Any
 
 # Single source of truth for the application version.
 # Imported by aprs_connection.py (for the APRS-IS login banner) and gui.py.
-VERSION = "3.3.19"
+VERSION = "3.3.20"
 
 # The APRS destination ("tocall") on every packet this program sends -
 # message replies, acks, bridged messages, status and the beacon. APRAGT is
@@ -234,6 +234,10 @@ DEFAULTS: dict[str, Any] = {
             "ssid": "N0CALL-10",
             "lat": "0000.00N",
             "lon": "00000.00E",
+            # The QTH locator as the operator typed it, for the form only: what is
+            # sent is lat/lon. Kept so a 6-character square is not shown back as
+            # ten characters (F-2026-11-29-04).
+            "locator": "",
             "symbol_table": "/",
             "symbol": "-",
             "comment": "APRS-Agent | https://github.com/YOUR_USERNAME/aprs-agent",

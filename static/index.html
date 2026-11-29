@@ -1524,6 +1524,9 @@ function ddPair(s){const m=String(s||'').trim().match(/^(-?\d{1,2}(?:\.\d+)?)\s*
 function dd1(s,isLat){const m=String(s||'').trim().match(isLat?/^(-?\d{1,2}(?:\.\d+)?)\s*°?\s*([NS])?$/i:/^(-?\d{1,3}(?:\.\d+)?)\s*°?\s*([EW])?$/i);if(!m)return null;let v=+m[1];if(m[2]&&/[SW]/i.test(m[2]))v=-Math.abs(v);if(Math.abs(v)>(isLat?90:180))return null;return v}
 function showDD(){const la=pLat($('f-bcn-lat').value),lo=pLon($('f-bcn-lon').value);$('f-bcn-dd').textContent=(la!==null&&lo!==null&&isFinite(la)&&isFinite(lo))?la.toFixed(6)+', '+lo.toFixed(6):'-'}
 function bcnDD(el,isLat){const p=ddPair(el.value);if(p){$('f-bcn-lat').value=aprsLat(p.lat);$('f-bcn-lon').value=aprsLon(p.lon)}else{if(el.id==='f-bcn-locator')return;const v=dd1(el.value,isLat);if(v===null)return;el.value=isLat?aprsLat(v):aprsLon(v)}const la=pLat($('f-bcn-lat').value),lo=pLon($('f-bcn-lon').value);if(la!==null&&lo!==null)$('f-bcn-locator').value=latlon2m(la,lo);showDD()}
+// The locator as typed, if the saved position still lies in it: a 6-character
+// square read back as ten (KM38nl55aa) looked like a typing error (F-2026-11-29-04)
+function bcnLocShown(stored,la,lo){if(la===null||lo===null||!isFinite(la)||!isFinite(lo))return'';const full=latlon2m(la,lo),g=String(stored||'').trim();if(m2ll(g)&&full.toUpperCase().startsWith(g.toUpperCase()))return full.slice(0,g.length);return full}
 let cu=false;
 $('f-bcn-locator').addEventListener('input',function(){if(cu)return;const ll=m2ll(this.value);if(ll){cu=true;$('f-bcn-lat').value=aprsLat(ll.lat);$('f-bcn-lon').value=aprsLon(ll.lon);cu=false}});
 ['f-bcn-lat','f-bcn-lon','f-bcn-locator'].forEach(id=>{$(id).addEventListener('change',function(){bcnDD(this,id==='f-bcn-lat')});$(id).addEventListener('input',showDD)});
@@ -1540,7 +1543,7 @@ function loadCfg(cfg){
   $('f-filter-type').value=csv(l.filter_by_message_type);$('f-exclude-type').value=csv(l.exclude_by_message_type);$('f-kw-filter').value=csv(l.keyword_filter);
   const b=(cfg.extensions||{}).fixed_beacon||{};$('f-bcn-enabled').checked=b.enabled||false;$('f-bcn-ssid').value=b.ssid||'';
   $('f-bcn-lat').value=b.lat||'';$('f-bcn-lon').value=b.lon||'';const bla=pLat(b.lat||''),blo=pLon(b.lon||'');
-  if(bla!==null&&blo!==null)$('f-bcn-locator').value=latlon2m(bla,blo);showDD();$('f-bcn-sym-tbl').value=b.symbol_table||'/';$('f-bcn-sym').value=b.symbol||'-';
+  $('f-bcn-locator').value=bcnLocShown(b.locator,bla,blo);showDD();$('f-bcn-sym-tbl').value=b.symbol_table||'/';$('f-bcn-sym').value=b.symbol||'-';
   $('f-bcn-comment').value=b.comment||'';$('f-bcn-interval').value=b.beacon_interval_mins||15;
   const tw=(cfg.extensions||{}).twitter||{};$('f-tw-enabled').checked=tw.enabled||false;$('f-tw-api-key').value=tw.api_key||'';$('f-tw-api-secret').value=tw.api_secret||'';
   $('f-tw-tok-key').value=tw.access_token_key||'';$('f-tw-tok-secret').value=tw.access_token_secret||'';$('f-tw-hashtag').checked=tw.add_hash_tag!==false;
@@ -1596,7 +1599,7 @@ function getCfg(){return{
   extension_server:{enabled:$('f-ext-enabled').checked,host:$('f-ext-host').value.trim(),port:parseInt($('f-ext-port').value)||65080},
   extensions:{
     logger:{enabled:$('f-log-enabled').checked,log_comments:$('f-log-comments').checked,filter_by_message_type:chars($('f-filter-type').value),exclude_by_message_type:chars($('f-exclude-type').value),keyword_filter:lst($('f-kw-filter').value)},
-    fixed_beacon:{enabled:$('f-bcn-enabled').checked,ssid:$('f-bcn-ssid').value.trim().toUpperCase(),lat:$('f-bcn-lat').value.trim(),lon:$('f-bcn-lon').value.trim(),symbol_table:$('f-bcn-sym-tbl').value||'/',symbol:($('f-bcn-sym').value||'-')[0],comment:$('f-bcn-comment').value.trim(),beacon_interval_mins:parseInt($('f-bcn-interval').value)||15},
+    fixed_beacon:{enabled:$('f-bcn-enabled').checked,ssid:$('f-bcn-ssid').value.trim().toUpperCase(),lat:$('f-bcn-lat').value.trim(),lon:$('f-bcn-lon').value.trim(),locator:$('f-bcn-locator').value.trim(),symbol_table:$('f-bcn-sym-tbl').value||'/',symbol:($('f-bcn-sym').value||'-')[0],comment:$('f-bcn-comment').value.trim(),beacon_interval_mins:parseInt($('f-bcn-interval').value)||15},
     twitter:{enabled:$('f-tw-enabled').checked,api_key:$('f-tw-api-key').value.trim(),api_secret:$('f-tw-api-secret').value.trim(),access_token_key:$('f-tw-tok-key').value.trim(),access_token_secret:$('f-tw-tok-secret').value.trim(),add_hash_tag:$('f-tw-hashtag').checked,allowed_recepients:lst($('f-tw-recepients').value),allowed_senders:lst($('f-tw-senders').value)},
     bluesky:{enabled:$('f-bsky-enabled').checked,username:$('f-bsky-username').value.trim(),app_password:$('f-bsky-app-pass').value,add_hash_tag:$('f-bsky-hashtag').checked,allowed_recepients:lst($('f-bsky-recepients').value),allowed_senders:lst($('f-bsky-senders').value)},
     whatsapp:{aprs_source:$('f-wa-src').value,gateway_callsign:$('f-wa-gwcall').value.trim().toUpperCase(),enabled:$('f-wa-enabled').checked,phone_number_id:$('f-wa-phone-id').value.trim(),access_token:$('f-wa-token').value,verify_token:$('f-wa-verify').value.trim(),recipient_phone:$('f-wa-recipient').value.trim(),add_hash_tag:$('f-wa-hashtag').checked,allowed_recepients:lst($('f-wa-recepients').value),allowed_senders:lst($('f-wa-senders').value),from_callsign:$('f-wa-from-call').value.trim().toUpperCase(),aprs_destination:$('f-wa-aprs-dest').value.trim().toUpperCase(),allowed_phones:lst($('f-wa-allowed-phones').value)},

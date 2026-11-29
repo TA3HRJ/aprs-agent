@@ -241,6 +241,10 @@ lat = "0000.00N"
 # Example: Istanbul area would be 02900.00E
 lon = "00000.00E"
 
+# QTH locator as typed in the web form (4-10 characters). Display only:
+# the beacon sends lat/lon above.
+locator = ""
+
 # APRS symbol table ('/' = primary, '\' = alternate)
 symbol_table = "/"
 

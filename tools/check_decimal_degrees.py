@@ -85,7 +85,7 @@ def main() -> int:
         ("lat, lon and locator fields read a pasted pair on change",
          "['f-bcn-lat','f-bcn-lon','f-bcn-locator'].forEach(id=>{$(id).addEventListener('change',function(){bcnDD(this,id==='f-bcn-lat')})"),
         ("decimal-degree readout in the form", 'id="f-bcn-dd"'),
-        ("readout filled on load", "latlon2m(bla,blo);showDD();"),
+        ("readout filled on load", "bcnLocShown(b.locator,bla,blo);showDD();"),
         ("hint in English", 'bcn_lat_hint:"APRS form, or paste decimal degrees'),
         ("hint in Turkish", 'bcn_lat_hint:"APRS biçimi, ya da haritadan ondalık dereceyi'),
     ]
