@@ -8833,3 +8833,55 @@ auto-reply in a language or wording not on the list still gets one answer.
 
 Check: `check_auto_reply`, seen failing on v3.3.16 and on two mutations
 (no sign-off test; no question test).
+
+---
+
+## F-2026-11-29-01 — the e-mail bridge's alias kept other people's mail to the public service
+
+**Changed in the live config, no release.** The software defaults stay.
+
+**Asked:** the operator, seeing messages grow in the panel, concerned that errors among them could be critical.
+
+**Measured 2026-11-27, live `message_history`.** In 14 days the Email channel
+held 490 messages, all received, none sent. Every one was addressed to
+`EMAIL`, the address of the public APRS e-mail service. One station sent 266
+of them: a sensor reporting every 15 minutes to a Gmail address. The rest came
+from about 30 others. In that period nothing went out from `EMAIL` (0 rows
+ever) and the bridge acted on no message, because it serves only the
+operator's callsigns and linked users (F-2026-10-19-01 noted the shared name
+and left it).
+
+The fault is in what was kept. `_build_channel_map` labels every message to
+an `allowed_recipients` alias as Email, and `_msg_kept` keeps a bridge
+channel whoever is on either end (`check_bridge_visibility` rule 2). So third
+parties' addresses and mail text were stored for the 14-day retention. The
+public app does not serve them (`/api/messages` on 8082 returns 404), but
+the store went against the rule that other people's traffic is not archived.
+
+The panel's other counters showed nothing critical:
+- 30 days of MTA events: 5,531 dropped connections, 382 rejected senders and 33 rejected relays, all from scanners on port 25 and all refused.
+- 4 days of journal: 172 Telegram poll 502s.
+- DMWGPT answered every question it should have.
+
+**Changed 2026-11-29, `/etc/aprs-agent/aprsconfig.toml`** (backup
+`.bak-20261129-102328`): every bridge alias now starts with `DMW`, beside
+DMWGPT. Each name was checked against the 444,188-station registry and the
+stored messages, and none of them occurs there.
+
+| Service | Before | Now |
+|---|---|---|
+| e-mail | `EMAIL`, from `EMAIL-5` | `DMWEM`, from `DMWEM-5` |
+| Telegram | `TGSEND` | `DMWTG` first, `TGSEND` kept |
+| Bluesky | `BSKYSEND` | `DMWBS` first, `BSKYSEND` kept |
+| WhatsApp (off) | `WASEND` | `DMWWA` first, `WASEND` kept |
+| X (off) | `twsend`, `TWSEND` | `DMWTW` first, both kept |
+
+- **Why these letters:** the names were picked for the radio keypad. D, M, W, T and G each take a single press, so DMWEM costs 6 key presses where DMWMAIL costs 11.
+- **Why first in the list:** the first alias is the one the Telegram bot names in `/bagla`, and the one SERVICES lists.
+- **The old names:** they are not anyone else's, so radios with TGSEND in memory keep working.
+- **EMAIL:** dropped, so messages to it are world traffic again and are not kept. The rows already stored go at the 14-day limit.
+
+The landing page guides moved to the new names. The software's defaults
+(`EMAIL`, `TGSEND`, ...) are unchanged, because a default shared by every
+install would collide between installs. The template now warns that `EMAIL`
+is the public service's address.

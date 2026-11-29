@@ -285,7 +285,10 @@ smtp_password = ""
 # Only forward APRS messages FROM these callsigns
 allowed_senders = ["N0CALL"]
 
-# Only forward APRS messages addressed TO these APRS callsigns/aliases
+# Only forward APRS messages addressed TO these APRS callsigns/aliases.
+# EMAIL is also the address of the public APRS e-mail service: with it,
+# other people's mail to that service lands in this bridge's history.
+# A name of your own that no one else uses avoids that.
 allowed_recipients = ["EMAIL"]
 
 # Optional: restrict which destination email addresses are allowed.
