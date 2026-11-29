@@ -9110,3 +9110,21 @@ the web GUI: the two did not seem to speak the same format.
 - `38 27,70 N` and `27°06,07'E` became 3827.70N 02706.07E, with locator KM38nl20dt.
 - `N 38° 27.290 E 027° 06.440` pasted into the latitude field filled both fields.
 - In Turkish the readout showed `38° 27,70' N  27° 06,07' E`.
+
+---
+
+## F-2026-11-29-07 — the public map's title and description named only the software
+
+**Fixed in v3.3.23.**
+
+**Asked:** the operator, after a Google search showed the project through an AI summary while `site:aprsagent.com` listed only the landing page.
+
+**Measured.** The public page (map.aprsagent.com) is the admin panel's `index.html` with `window.PUBLIC` injected. Its `<title>` was "APRS-Agent" and it had no description, so a search result for it said nothing about a map.
+
+**Fix.** Only the public variant of the page changes. The admin panel keeps "APRS-Agent".
+- Its `<title>` becomes "Live APRS map – outage alerts and propagation openings · {public_title}".
+- A description and og tags are injected, in the same words as its `llms.txt`.
+
+**Check:** `check_public_site`, item 6. It fails on v3.3.22 with four problems: no title and no description, with and without a base URL. It also requires that the admin panel's title is unchanged.
+
+The landing site's changes from the same review live in the site repo: English text in the HTML, JSON-LD, sitemap dates from git, the bridge dialogs after the footer.

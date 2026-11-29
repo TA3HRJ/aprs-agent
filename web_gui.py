@@ -105,8 +105,18 @@ def _public_base(request: "web.Request", cfg: dict) -> str:
     return base if base.endswith("/") else base + "/"
 
 
+# What the public page is, in its <title> and description: it was
+# "APRS-Agent", the admin panel's name, so a search result said nothing about
+# a map (2026-11-29). The admin panel keeps its own title.
+PUBLIC_DESC = ("A live, read-only map of the APRS-IS feed: stations and their "
+               "last positions, regional silence that may mean a power or "
+               "network outage, and RF propagation openings between stations "
+               "and igates.")
+
+
 def _gzipped_index(public: bool = False,
-                   canonical: str = "") -> tuple[bytes, bytes, str]:
+                   canonical: str = "",
+                   title: str = "") -> tuple[bytes, bytes, str]:
     """Return (raw_html, gzipped_html, etag).
 
     Injects the running version as window.BUILD, which is how an already-open
@@ -121,7 +131,7 @@ def _gzipped_index(public: bool = False,
     # bumps VERSION without touching index.html would otherwise keep serving
     # a page that reports the previous build, and the page would either never
     # notice the update or never stop noticing it.
-    key = (st.st_mtime_ns, st.st_size, cfg_module.VERSION, canonical)
+    key = (st.st_mtime_ns, st.st_size, cfg_module.VERSION, canonical, title)
     ck = "index-pub" if public else "index"
     cached = _GZ_CACHE.get(ck)
     if not cached or cached[0] != key:
@@ -130,6 +140,17 @@ def _gzipped_index(public: bool = False,
         if public:
             inject += b";window.PUBLIC=true"
         inject += b"</script>"
+        if public:
+            name = html.escape(title or "APRS-Agent")
+            raw = raw.replace(
+                b"<title>APRS-Agent</title>",
+                ("<title>Live APRS map – outage alerts and propagation "
+                 "openings · %s</title>" % name).encode(), 1)
+            inject += ('<meta name="description" content="%s">'
+                       '<meta property="og:title" content="Live APRS map · %s">'
+                       '<meta property="og:description" content="%s">'
+                       % (html.escape(PUBLIC_DESC), name,
+                          html.escape(PUBLIC_DESC))).encode()
         if canonical:
             # One page under several names (map.aprsagent.com, the duckdns
             # name, query strings) is one page to a search engine.
@@ -138,8 +159,9 @@ def _gzipped_index(public: bool = False,
         raw = raw.replace(b"</head>", inject + b"</head>", 1)
         body = gzip.compress(raw, 9)
         suffix = "-p" if public else ""
-        if canonical:
-            suffix += "-" + hashlib.sha1(canonical.encode()).hexdigest()[:8]
+        if canonical or title:
+            key_s = canonical + "|" + title
+            suffix += "-" + hashlib.sha1(key_s.encode()).hexdigest()[:8]
         etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}-{cfg_module.VERSION}{suffix}"'
         cached = (key, raw, body, etag)
         _GZ_CACHE[ck] = cached
@@ -3149,7 +3171,7 @@ routes = web.RouteTableDef()
 
 
 def _index_response(request: web.Request, public: bool) -> web.Response:
-    canonical = ""
+    canonical = title = ""
     if public:
         try:
             cfg = request.app["manager"].get_config()
@@ -3157,7 +3179,8 @@ def _index_response(request: web.Request, public: bool) -> web.Response:
             cfg = {}
         if str(cfg.get("public_base_url", "") or "").strip():
             canonical = _public_base(request, cfg)
-    raw, gz_body, etag = _gzipped_index(public, canonical)
+        title = str(cfg.get("public_title", "") or "").strip()
+    raw, gz_body, etag = _gzipped_index(public, canonical, title)
     if request.headers.get("If-None-Match") == etag:
         return web.Response(status=304, headers={**_NO_CACHE, "ETag": etag})
     if "gzip" in request.headers.get("Accept-Encoding", ""):

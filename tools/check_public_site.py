@@ -19,6 +19,9 @@ What must hold (the public app, driven in process):
   4. /llms.txt says what the page is and carries the configured contact
   5. a mistyped page address gets an HTML 404 page; an unknown /api/ path
      keeps its plain 404
+  6. the public page's <title> and description say it is a live APRS map
+     (with public_title), while the admin panel keeps "APRS-Agent"
+     (2026-11-29: the map's search result read only "APRS-Agent")
 
 Usage:  python tools/check_public_site.py
 Exit code 1 on failure.
@@ -100,6 +103,13 @@ async def run(cfg, problems, label):
             if not locs or not locs[0].startswith("http://127.0.0.1"):
                 problems.append(f"{label}: sitemap without a base {locs}")
         print(f"  {label}: sitemap {locs}, canonical {canon}")
+        # 6
+        title = re.findall(r"<title>([^<]*)</title>", page)
+        want = (cfg.get("public_title") or "APRS-Agent")
+        if not title or not title[0].startswith("Live APRS map") or want not in title[0]:
+            problems.append(f"{label}: public title {title}")
+        if len(re.findall(r'<meta name="description" content="A live, read-only map', page)) != 1:
+            problems.append(f"{label}: public page has no description")
         # 4
         r = await c.get("/llms.txt")
         llms = await r.text()
@@ -132,10 +142,14 @@ async def main() -> int:
             problems.append(f"index.html loads {url} from another host")
     print(f"  index.html: {'no' if not problems else 'SOME'} third-party "
           "scripts or stylesheets")
-    await run({"public_title": "APRS-Agent",
+    await run({"public_title": "Example APRS",
                "public_base_url": "https://map.example.org/",
                "public_contact_email": "ops@example.org"}, problems, "base set")
     await run({}, problems, "no base")
+    # 6, the admin panel
+    admin = web_gui._gzipped_index(False)[0].decode("utf-8")
+    if "<title>APRS-Agent</title>" not in admin or 'name="description"' in admin:
+        problems.append("admin panel title or description changed")
     if problems:
         print("\nFAIL")
         for p in problems:
