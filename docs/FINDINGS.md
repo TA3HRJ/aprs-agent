@@ -7932,6 +7932,10 @@ address of the public APRS e-mail service (VE7ZIO-EM answers it). It acts
 only for the operator's own callsigns, so for anyone else nothing changes;
 for the operator, both may answer the same message. Not changed.
 
+**Correction 2026-11-29:** the shared name also put third parties' mail to the
+public service into the stored history; the live alias is now `DMWEM`
+(F-2026-11-29-01).
+
 ---
 
 ## F-2026-10-19-02 — asked for a digipeater, the gateway said it had no data, holding 10,829 of them
