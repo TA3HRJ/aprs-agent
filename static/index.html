@@ -668,7 +668,7 @@ body.public #about-gw-link{display:none!important}
 <!-- FIXED BEACON -->
 <div class="pref-group"><label data-i="g_beacon">Fixed Beacon</label><div class="pref-box">
   <div class="action-row"><div class="content"><div class="title" data-i="bcn_enabled">Fixed Beacon</div><div class="subtitle" data-i="bcn_enabled_sub">Periodically send station position</div></div><label class="adw-switch"><input type="checkbox" id="f-bcn-enabled"><span></span></label></div>
-  <div class="entry-row"><label data-i="bcn_locator">QTH Locator</label><input id="f-bcn-locator" type="text" placeholder="KM38nk23" style="max-width:140px"><div class="hint" data-i="bcn_locator_hint">Maidenhead grid (4/6/8 chars) — auto-fills lat/lon</div></div>
+  <div class="entry-row"><label data-i="bcn_locator">QTH Locator</label><input id="f-bcn-locator" type="text" placeholder="KM38nk23ab" style="max-width:140px"><div class="hint" data-i="bcn_locator_hint">Maidenhead grid (4/6/8/10 chars), fills in lat/lon</div></div>
   <div class="entry-row"><label data-i="bcn_ssid">Station SSID</label><input id="f-bcn-ssid" type="text" placeholder="N0CALL-10" style="max-width:140px"></div>
   <div class="entry-row"><label data-i="bcn_lat">Latitude / Longitude</label><div class="row2"><input id="f-bcn-lat" type="text" placeholder="4100.00N"><input id="f-bcn-lon" type="text" placeholder="02900.00E"></div></div>
   <div class="entry-row"><label data-i="bcn_sym_tbl">Symbol</label><div class="row2"><input id="f-bcn-sym-tbl" type="text" value="/" style="max-width:50px" placeholder="/"><input id="f-bcn-sym" type="text" value="-" style="max-width:50px" placeholder="-"></div></div>
@@ -1114,7 +1114,7 @@ const S={en:{
   autostart_agent:"Auto-start agent",print_cfg:"Print config on startup",
   log_enabled:"Logger",log_enabled_sub:"Log incoming APRS packets",log_comments:"Log comments",log_comments_sub:"Include server comment lines (#)",
   filter_type:"Filter by packet type",filter_type_hint:"Comma-separated chars",exclude_type:"Exclude packet types",kw_filter:"Keyword filter",kw_filter_hint:"Comma-separated, case-insensitive",
-  bcn_enabled:"Fixed Beacon",bcn_enabled_sub:"Periodically send station position",bcn_locator:"QTH Locator",bcn_locator_hint:"Maidenhead grid (4/6/8 chars)",
+  bcn_enabled:"Fixed Beacon",bcn_enabled_sub:"Periodically send station position",bcn_locator:"QTH Locator",bcn_locator_hint:"Maidenhead grid (4/6/8/10 chars), fills in lat/lon",
   bcn_ssid:"Station SSID",bcn_lat:"Latitude / Longitude",bcn_sym_tbl:"Symbol",bcn_comment:"Comment",bcn_interval:"Interval (minutes)",
   tw_sub:"Forward APRS messages as tweets (paid API)",tw_api_key:"API Key",tw_api_secret:"API Secret",tw_tok_key:"Access Token Key",tw_tok_secret:"Access Token Secret",
   tw_hashtag:"Add #APRS hashtag",tw_recepients:"Allowed APRS recipients",tw_senders:"Allowed APRS senders",tw_cs_hint:"Comma-separated callsigns",
@@ -1275,7 +1275,7 @@ const S={en:{
   autostart_agent:"Ajanı otomatik başlat",print_cfg:"Başlangıçta ayarları yaz",
   log_enabled:"Logger",log_enabled_sub:"Gelen APRS paketlerini logla",log_comments:"Yorum satırları",log_comments_sub:"Sunucu yorum satırlarını (#) dahil et",
   filter_type:"Paket türü filtresi",filter_type_hint:"Virgülle ayırılmış karakterler",exclude_type:"Hariç tutulacak türler",kw_filter:"Anahtar kelime filtresi",kw_filter_hint:"Virgülle ayır",
-  bcn_enabled:"Sabit Konum",bcn_enabled_sub:"Periyodik konum yayını",bcn_locator:"QTH Locator",bcn_locator_hint:"Maidenhead grid (4/6/8 hane)",
+  bcn_enabled:"Sabit Konum",bcn_enabled_sub:"Periyodik konum yayını",bcn_locator:"QTH Locator",bcn_locator_hint:"Maidenhead grid (4/6/8/10 hane), enlem/boylamı doldurur",
   bcn_ssid:"İstasyon SSID",bcn_lat:"Enlem / Boylam",bcn_sym_tbl:"Sembol",bcn_comment:"Açıklama",bcn_interval:"Aralık (dakika)",
   tw_sub:"APRS mesajlarını tweet olarak gönder (ücretli API)",tw_api_key:"API Anahtarı",tw_api_secret:"API Gizli Anahtarı",tw_tok_key:"Erişim Token Anahtarı",tw_tok_secret:"Erişim Token Gizli Anahtarı",
   tw_hashtag:"#APRS hashtag ekle",tw_recepients:"İzin verilen APRS alıcıları",tw_senders:"İzin verilen APRS göndericileri",tw_cs_hint:"Virgülle ayırılmış çağrı işaretleri",
@@ -1508,8 +1508,12 @@ function toggleLang(){lang=lang==='en'?'tr':'en';applyLang()}
 document.querySelectorAll('.pref-group>label').forEach(lbl=>{lbl.addEventListener('click',()=>lbl.parentElement.classList.toggle('collapsed'))});
 
 // ── Maidenhead ──
-function latlon2m(lat,lon){lon+=180;lat+=90;const a=Math.floor(lon/20),b=Math.floor(lat/10);lon-=a*20;lat-=b*10;const c=Math.floor(lon/2),d=Math.floor(lat);lon-=c*2;lat-=d;const e=Math.floor(lon*12),f=Math.floor(lat*24);lon=lon*12-e;lat=lat*24-f;return String.fromCharCode(65+a)+String.fromCharCode(65+b)+c+d+String.fromCharCode(97+e)+String.fromCharCode(97+f)+Math.floor(lon*10)+Math.floor(lat*10)}
-function m2ll(g){g=g.trim();if(g.length<4)return null;let lo=(g.charCodeAt(0)&0xDF)-65,la=(g.charCodeAt(1)&0xDF)-65;lo=lo*20-180+parseInt(g[2])*2;la=la*10-90+parseInt(g[3]);if(g.length>=6){lo+=((g.charCodeAt(4)|32)-97)/12;la+=((g.charCodeAt(5)|32)-97)/24}if(g.length>=8){lo+=parseInt(g[6])/120;la+=parseInt(g[7])/240}return{lat:la,lon:lo}}
+// Ten characters, counted in whole steps of the finest square, so no float
+// remainder can carry into the next character (F-2026-11-29-02)
+function latlon2m(lat,lon){let x=Math.floor((Math.min(Math.max(lon,-180),179.9999)+180)*2880),y=Math.floor((Math.min(Math.max(lat,-90),89.9999)+90)*5760);const a=Math.floor(x/57600),b=Math.floor(y/57600);x-=a*57600;y-=b*57600;const c=Math.floor(x/5760),d=Math.floor(y/5760);x-=c*5760;y-=d*5760;const e=Math.floor(x/240),f=Math.floor(y/240);x-=e*240;y-=f*240;const g=Math.floor(x/24),h=Math.floor(y/24);x-=g*24;y-=h*24;const C=String.fromCharCode;return C(65+a)+C(65+b)+c+d+C(97+e)+C(97+f)+g+h+C(97+x)+C(97+y)}
+// The centre of the square typed (4-10 characters), not its corner: a corner
+// read back from the saved lat/lon fell into the neighbouring square
+function m2ll(g){g=g.trim().toUpperCase();if(!/^[A-R]{2}\d\d([A-X]{2}(\d\d([A-X]{2})?)?)?$/.test(g))return null;const k=i=>g.charCodeAt(i)-65;let lo=k(0)*20-180+(+g[2])*2,la=k(1)*10-90+(+g[3]),w=2,h=1;if(g.length>=6){w=1/12;h=1/24;lo+=k(4)*w;la+=k(5)*h}if(g.length>=8){w=1/120;h=1/240;lo+=(+g[6])*w;la+=(+g[7])*h}if(g.length>=10){w=1/2880;h=1/5760;lo+=k(8)*w;la+=k(9)*h}return{lat:la+h/2,lon:lo+w/2}}
 function aprsLat(d){const n=d>=0?'N':'S';d=Math.abs(d);const g=Math.floor(d);return String(g).padStart(2,'0')+(((d-g)*60).toFixed(2)).padStart(5,'0')+n}
 function aprsLon(d){const e=d>=0?'E':'W';d=Math.abs(d);const g=Math.floor(d);return String(g).padStart(3,'0')+(((d-g)*60).toFixed(2)).padStart(5,'0')+e}
 function pLat(s){if(!s||s.length<7)return null;const n=s.slice(-1).toUpperCase();let d=parseInt(s.slice(0,2))+(parseFloat(s.slice(2,s.length-1)))/60;return n==='S'?-d:d}

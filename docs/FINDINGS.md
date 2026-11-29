@@ -8889,3 +8889,43 @@ The landing page guides moved to the new names. The software's defaults
 (`EMAIL`, `TGSEND`, ...) are unchanged, because a default shared by every
 install would collide between installs. The template now warns that `EMAIL`
 is the public service's address.
+
+---
+
+## F-2026-11-29-02 — the beacon locator came back as the neighbouring square
+
+**Fixed in v3.3.18.**
+
+**Reported by:** the operator, entering the new home's locator in the web
+GUI: KM38NL20DT, then Save and reload, came back as KM38nl10.
+
+**Cause.** The form does not store the locator. Typing one fills lat/lon
+through `m2ll()`, and on load `latlon2m()` makes a locator again from the
+saved lat/lon. That round trip had two faults:
+- `m2ll()` returned the square's south-west corner. Saved as APRS text
+  (3827.50N 02706.00E), the corner sits on the line between squares, and
+  `latlon2m()`'s float remainders put it in the neighbour (KM38nl10).
+- Both functions stopped at eight characters, so the "DT" of a
+  ten-character locator was dropped without a word.
+
+The beacon then sent the corner of the eight-character square: in this
+case 3827.50N 02706.00E against 3827.70N 02706.07E, about 380 m. A 7-character
+half-typed locator produced NaN in lat/lon.
+
+**Measured with the new check on v3.3.17.** Of 20,010 locators, none
+survived the round trip.
+
+**Fix.** `m2ll()` now accepts 4, 6, 8 or 10 characters and returns the
+centre of the square given; anything else, including a half-typed locator,
+returns null and leaves lat/lon alone. `latlon2m()` writes ten characters,
+counted in whole steps of the finest square, so no float remainder can carry
+over. The saved text's 0.01-minute rounding (at most 0.005') stays inside
+half a ten-character square (0.0052' of latitude). After Save the form shows
+ten characters, whatever length was typed.
+
+The Desktop GUI (frozen at 2.8.0) has its own `latlon_to_maidenhead` and was
+not looked at.
+
+Check: `check_locator_roundtrip`, seen failing on v3.3.17 (20,010 of
+20,010) and on three mutations: corner instead of centre, eight characters
+out, and no guard on half-typed input.
