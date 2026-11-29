@@ -1150,6 +1150,7 @@ const S={en:{
   about_title:"About APRS-Agent",about_desc:"A multi-extension APRS-IS agent for amateur radio operators.",about_devs:"Developers",about_source:"Source:",about_infra:"Infrastructure",about_infra_detail:"Contabo VPS, EU · Ubuntu 22.04 LTS",about_ai_calls:"AI analysis calls (lifetime):",about_gw:"Gateway:",about_gw_v:"{t} {o} today, {a} ever, {q} {qq} answered",about_gw_one:"operator",about_gw_many:"operators",about_gw_q1:"question",about_gw_qn:"questions",about_gw_link:"see the messages",about_license:"MIT License",about_close:"Close",about_data:"Data",about_privacy:"Privacy notice",about_data_txt:"This page shows packets already broadcast publicly on APRS-IS. Station records (callsign, last position, last heard, comment) are kept with no time limit: the map, silence detection and propagation analysis depend on knowing when and where a station was heard. APRS messages, conversations with the gateway, and silence, propagation and hazard history are kept 14 days. Questions to the gateway are passed to an AI provider to be answered. A station that sends NOLOOKUP to the gateway is left out of other people’s lookups. To ask about your data or have a record removed, write to:",
   save_ok:"Config saved.",save_err:"Save failed.",reload_ok:"Config reloaded.",no_callsign:"Enter your callsign first.",
   save_restart_hint:"⚠ The running agent won't see this change until you Stop and Start it again.",
+  save_live_applied:"Applied to the running agent, no restart: {x}",save_live_restart:"⚠ Takes effect only after Stop and Start: {x}",save_live_failed:"⚠ Not applied, the previous settings run on: {x}",
   btn_clear:"Clear",btn_autoscroll:"Auto Scroll",
   tab_log:"Live Log",tab_sta:"Stations",tab_map:"Map",
   map_offline:"Map library could not be loaded — an internet connection is required for map tiles.",
@@ -1311,6 +1312,7 @@ const S={en:{
   about_title:"APRS-Agent Hakkında",about_desc:"Amatör radyo operatörleri için çok eklentili bir APRS-IS ajanı.",about_devs:"Geliştiriciler",about_source:"Kaynak:",about_infra:"Altyapı",about_infra_detail:"Contabo VPS, AB · Ubuntu 22.04 LTS",about_ai_calls:"AI analiz çağrısı (toplam):",about_gw:"Geçit:",about_gw_v:"bugün {t} operatör, toplam {a}, {q} soru yanıtlandı",about_gw_one:"operatör",about_gw_many:"operatör",about_gw_q1:"soru",about_gw_qn:"soru",about_gw_link:"mesajlara bak",about_license:"MIT Lisansı",about_close:"Kapat",about_data:"Veri",about_privacy:"Gizlilik bildirimi",about_data_txt:"Bu sayfa, APRS-IS’te zaten herkese açık yayınlanmış paketleri gösterir. İstasyon kayıtları (çağrı işareti, son konum, son duyulma, yorum) süre sınırı olmadan tutulur: harita, sessizlik tespiti ve propagasyon analizi bir istasyonun ne zaman ve nerede duyulduğunu bilmeye dayanır. APRS mesajları, geçitle yapılan yazışmalar ve sessizlik, propagasyon ve tehlike geçmişi 14 gün tutulur. Geçide sorulan sorular cevaplanmak için bir yapay zekâ sağlayıcısına iletilir. Geçide NOLOOKUP gönderen istasyon başkalarının sorgularında gösterilmez. Verilerinizle ilgili soru veya kayıt silme talebi için:",
   save_ok:"Ayarlar kaydedildi.",save_err:"Kaydetme başarısız.",reload_ok:"Ayarlar yeniden yüklendi.",no_callsign:"Çağrı işaretinizi girin.",
   save_restart_hint:"⚠ Çalışan ajan bu değişikliği görmeyecek — Durdur'a basıp tekrar Başlat'a basmanız gerekir.",
+  save_live_applied:"Çalışan ajana uygulandı, yeniden başlatmadan: {x}",save_live_restart:"⚠ Yalnızca Durdur ve Başlat'tan sonra geçerli olur: {x}",save_live_failed:"⚠ Uygulanamadı, önceki ayar çalışıyor: {x}",
   btn_clear:"Temizle",btn_autoscroll:"Otomatik Kaydır",
   tab_log:"Canlı Log",tab_sta:"İstasyonlar",tab_map:"Harita",
   map_offline:"Harita kütüphanesi yüklenemedi — harita karoları için internet bağlantısı gerekir.",
@@ -3438,7 +3440,11 @@ async function stopAgent(){
     if(r&&typeof r.running==='boolean')setStatus(r.running);
   }catch(e){quiet(e);$('btn-stop').disabled=false;addLog('[web] '+t('stop_failed')+'\n')}
 }
-async function saveCfg(){try{const r=await api('POST','/api/config',getCfg());addLog('[web] '+(r.ok?t('save_ok'):t('save_err'))+'\n');if(r.ok&&agentRunning)addLog('[web] '+t('save_restart_hint')+'\n');refreshModStatus()}catch(e){quiet(e);addLog('[web] '+t('save_err')+'\n')}}
+// What a Save did to the running agent (live_apply.py, F-2026-11-29-05):
+// applied in place, refused, or waiting for Stop and Start. live false = the
+// apply itself failed; no live field = an older server, which applies nothing.
+function saveLiveLog(r){const L=(k,a)=>addLog('[web] '+t(k).replace('{x}',a.join(', '))+'\n');if(r.live===true){if(r.applied&&r.applied.length)L('save_live_applied',r.applied);if(r.failed&&r.failed.length)L('save_live_failed',r.failed);if(r.restart&&r.restart.length)L('save_live_restart',r.restart)}else if(r.live===false||(r.live===undefined&&agentRunning))addLog('[web] '+t('save_restart_hint')+'\n')}
+async function saveCfg(){try{const r=await api('POST','/api/config',getCfg());addLog('[web] '+(r.ok?t('save_ok'):t('save_err'))+'\n');if(r.ok)saveLiveLog(r);refreshModStatus()}catch(e){quiet(e);addLog('[web] '+t('save_err')+'\n')}}
 async function refreshModStatus(){try{const info=await api('GET','/api/info');renderModStatus(info.active,info.health)}catch(e){quiet(e)}}
 async function reloadCfg(){try{const p=$('hdr-cfg').value.trim();if(p)await api('POST','/api/config-path',{path:p});const c=await api('GET','/api/config');loadCfg(c);addLog('[web] '+t('reload_ok')+'\n')}catch(e){quiet(e);addLog('[web] '+t('save_err')+'\n')}}
 // Status updates arrive via WebSocket "stats" messages every 2s — no polling needed.

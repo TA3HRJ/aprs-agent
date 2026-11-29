@@ -37,6 +37,7 @@ from aiohttp import WSCloseCode, web
 
 import config as cfg_module
 import aprs_connection
+import live_apply
 import extension_server as ext_server_module
 from extensions import ExtensionRegistry
 import station_db as station_db_module
@@ -732,6 +733,11 @@ class AgentManager:
         self._thread: Optional[threading.Thread] = None
         self._agent_loop: Optional[asyncio.AbstractEventLoop] = None
         self._stop_event: Optional[asyncio.Event] = None
+        # The running agent's config and extensions by key, for a live Save
+        # (live_apply.py); set by _agent_main.
+        self._run_config: Optional[dict] = None
+        self._ext_live: dict = {}
+        self._tg_ext = None
         self._original_stderr = sys.stderr
         # Strong references to the long-lived background loops. Without this
         # the tasks are reachable from nothing and an exception inside one is
@@ -1420,6 +1426,106 @@ class AgentManager:
     # opened inside that window and carry no note because of it. The saving
     # it bought was cents a month against a $0.36 total.
 
+    def _build_ext(self, name: str, cfg: dict):
+        """One extension, wired to what it needs from this process.
+
+        Used at Start and again by a live Save (live_apply.py), so both build
+        the same thing. Reads the other sections from self._run_config, the
+        config the agent runs on.
+        """
+        from extensions.logger_ext import Logger
+        from extensions.twitter_ext import Twitter
+        from extensions.bluesky_ext import Bluesky
+        from extensions.whatsapp_ext import WhatsApp
+        from extensions.telegram_ext import Telegram
+        from extensions.ai_gateway_ext import AIGateway
+        from extensions.imap_ext import ImapReceiver
+        from extensions.smtp_ext import SmtpEmailer
+        from extensions.fixed_beacon import FixedBeacon
+
+        ext_cfg = self._run_config.get("extensions", {})
+        if name == "ai_gateway":
+            # The AI gateway alone gets the config path: it is the one
+            # extension addressable by the whole world, so its whitelist has
+            # to be closeable without a restart.
+            ext = AIGateway(cfg, self.config_path)
+            # Its own registry, for answering a sender about their own
+            # callsign. Nothing else reads it.
+            ext.set_station_db(self._station_db)
+            # STATUS answers from the cells and quake watches the map shows,
+            # which live here.
+            ext.set_status_provider(self._grid_status)
+            ext.set_delivery_recorder(self._record_delivery)
+            # SERVICES answers which bridges run here from this, naming the
+            # Telegram bot once it has learnt its name. The running
+            # extensions dict itself, so a live Save is seen here too.
+            ext.set_bridges(ext_cfg, lambda: getattr(self._tg_ext, "bot_username", ""))
+            return ext
+        if name == "telegram":
+            ext = Telegram(cfg)
+            # callsign <-> chat links, proven from the radio: person to
+            # person between licensed amateurs. Off unless the operator
+            # opens it (allow_links).
+            if cfg.get("allow_links"):
+                ext.set_links(self._bridge_links)
+            ext.set_event_recorder(self._record_bridge_event)
+            self._tg_ext = ext
+            return ext
+        if name == "smtp":
+            ext = SmtpEmailer(cfg)
+            # callsign <-> address links, the same file as Telegram's; off
+            # unless allow_links
+            if cfg.get("allow_links"):
+                ext.set_links(self._bridge_links)
+            # a reply to a person-to-person mail comes back on air when the
+            # inbound side (imap maildir) is on
+            im = ext_cfg.get("imap", {})
+            if im.get("enabled") and im.get("allow_links") and im.get("maildir"):
+                ext.set_reply_domain(im.get("mail_domain", ""))
+            ext.set_event_recorder(self._record_bridge_event)
+            return ext
+        if name == "imap":
+            ext = ImapReceiver(cfg)
+            # mail from linked addresses, under their callsign; off unless
+            # allow_links
+            if cfg.get("allow_links"):
+                ext.set_links(self._bridge_links)
+            ext.set_event_recorder(self._record_bridge_event)
+            return ext
+        if name == "fixed_beacon":
+            # the path, so a position edited in the file goes on air too
+            return FixedBeacon(cfg, self.config_path)
+        cls = {"twitter": Twitter, "bluesky": Bluesky, "whatsapp": WhatsApp,
+               "logger": Logger}[name]
+        return cls(cfg)
+
+    def apply_live(self, timeout: float = 30.0) -> "Optional[dict]":
+        """Apply the saved file to the running agent (live_apply.py).
+
+        Called from the HTTP side; runs on the agent's own loop, where the
+        extensions and their tasks live. None when no agent is running.
+        """
+        loop = self._agent_loop
+        if not self.running or loop is None or getattr(self, "_run_config", None) is None:
+            return None
+
+        async def go():
+            new = cfg_module.load_config(self.config_path)
+            r = await live_apply.apply(self._ext_live, self._run_config, new,
+                                       self._build_ext,
+                                       aprs_connection._own_queue_now[0])
+            self._ext_live = r.pop("current")
+            if "telegram" not in self._ext_live:
+                self._tg_ext = None
+            for k in r["applied"]:
+                self._log_both(f"[config] {k}: saved settings applied while running")
+            for f in r["failed"]:
+                self._log_both(f"[config] not applied, the previous settings run on: {f}")
+            return r
+
+        fut = asyncio.run_coroutine_threadsafe(go(), loop)
+        return fut.result(timeout)
+
     async def _agent_main(self) -> None:
         try:
             config = cfg_module.load_config(self.config_path)
@@ -1438,81 +1544,18 @@ class AgentManager:
         else:
             ext_store = ext_server_module.ConStore()
 
-        from extensions.logger_ext import Logger
-        from extensions.twitter_ext import Twitter
-        from extensions.bluesky_ext import Bluesky
-        from extensions.whatsapp_ext import WhatsApp
-        from extensions.telegram_ext import Telegram
-        from extensions.ai_gateway_ext import AIGateway
-        from extensions.imap_ext import ImapReceiver
-        from extensions.smtp_ext import SmtpEmailer
-        from extensions.fixed_beacon import FixedBeacon
-
-        ext_cfg = config.get("extensions", {})
-        pairs = [
-            ("twitter",      Twitter,      ext_cfg.get("twitter", {})),
-            ("bluesky",      Bluesky,      ext_cfg.get("bluesky", {})),
-            ("whatsapp",     WhatsApp,     ext_cfg.get("whatsapp", {})),
-            ("telegram",     Telegram,     ext_cfg.get("telegram", {})),
-            ("ai_gateway",   AIGateway,    ext_cfg.get("ai_gateway", {})),  # takes config_path too, see below
-            ("imap",         ImapReceiver, ext_cfg.get("imap", {})),
-            ("logger",       Logger,       ext_cfg.get("logger", {})),
-            ("smtp",         SmtpEmailer,  ext_cfg.get("smtp", {})),
-            ("fixed_beacon", FixedBeacon,  ext_cfg.get("fixed_beacon", {})),
-        ]
-        tg_ext = None
-        for name, cls, cfg in pairs:
+        # Kept for a live Save (live_apply.py): the loops below hold
+        # references into this dict, and the extensions are found by key.
+        self._run_config = config
+        self._ext_live = {}
+        self._tg_ext = None
+        for name in live_apply.ORDER:
+            cfg = config.get("extensions", {}).get(name, {})
             if cfg.get("enabled"):
                 try:
-                    # The AI gateway alone gets the config path: it is the one
-                    # extension addressable by the whole world, so its
-                    # whitelist has to be closeable without a restart.
-                    if cls is AIGateway:
-                        ext = cls(cfg, self.config_path)
-                        # Its own registry, for answering a sender about their
-                        # own callsign. Nothing else reads it.
-                        ext.set_station_db(self._station_db)
-                        # STATUS answers from the cells and quake watches
-                        # the map shows, which live here.
-                        ext.set_status_provider(self._grid_status)
-                        ext.set_delivery_recorder(self._record_delivery)
-                        # SERVICES answers which bridges run here from this,
-                        # naming the Telegram bot once it has learnt its name
-                        ext.set_bridges(ext_cfg, lambda: getattr(tg_ext, "bot_username", ""))
-                        ExtensionRegistry.register(ext)
-                    elif cls is Telegram:
-                        ext = cls(cfg)
-                        # callsign <-> chat links, proven from the radio:
-                        # person to person between licensed amateurs. Off
-                        # unless the operator opens it (allow_links).
-                        if cfg.get("allow_links"):
-                            ext.set_links(self._bridge_links)
-                        ext.set_event_recorder(self._record_bridge_event)
-                        tg_ext = ext
-                        ExtensionRegistry.register(ext)
-                    elif cls is SmtpEmailer:
-                        ext = cls(cfg)
-                        # callsign <-> address links, the same file as
-                        # Telegram's; off unless allow_links
-                        if cfg.get("allow_links"):
-                            ext.set_links(self._bridge_links)
-                        # a reply to a person-to-person mail comes back on
-                        # air when the inbound side (imap maildir) is on
-                        im = ext_cfg.get("imap", {})
-                        if im.get("enabled") and im.get("allow_links") and im.get("maildir"):
-                            ext.set_reply_domain(im.get("mail_domain", ""))
-                        ext.set_event_recorder(self._record_bridge_event)
-                        ExtensionRegistry.register(ext)
-                    elif cls is ImapReceiver:
-                        ext = cls(cfg)
-                        # mail from linked addresses, under their callsign;
-                        # off unless allow_links
-                        if cfg.get("allow_links"):
-                            ext.set_links(self._bridge_links)
-                        ext.set_event_recorder(self._record_bridge_event)
-                        ExtensionRegistry.register(ext)
-                    else:
-                        ExtensionRegistry.register(cls(cfg))
+                    ext = self._build_ext(name, cfg)
+                    ExtensionRegistry.register(ext)
+                    self._ext_live[name] = ext
                 except Exception as e:
                     print(f"[{name}] Init failed: {e}", file=sys.stderr)
 
@@ -1600,6 +1643,12 @@ class AgentManager:
             # propagation watching for the life of the process, in complete
             # silence. It did: 39 hours of it, F-2026-08-31-01.
             try:
+                # Each scan, not once: ai_cfg is the running section, which a
+                # live Save updates in place (live_apply.py), so switching the
+                # AI gateway off in the panel stops these notes without a
+                # restart.
+                ai_ok = bool(ai_cfg.get("enabled")
+                             and (ai_cfg.get("provider") or ai_cfg.get("base_url")))
                 # Warm the quake cache off the event loop; _quakes_near() only
                 # ever reads it, so no request handler can block on USGS.
                 try:
@@ -4171,9 +4220,23 @@ async def save_config(request: web.Request) -> web.Response:
         # config.apply_partial for what writing it straight out cost.
         data = cfg_module.apply_partial(current, data)
         mgr.save_config(data)
-        return web.json_response({"ok": True})
     except Exception as e:
         return web.json_response({"ok": False, "error": str(e)}, status=400)
+    # Saved. Now the running agent, if any, takes it without Stop and Start
+    # (live_apply.py, F-2026-11-29-05). A failure here is not a failed Save:
+    # the file is written and Start will read it.
+    try:
+        r = await asyncio.get_running_loop().run_in_executor(None, mgr.apply_live)
+    except Exception as e:
+        mgr._log_both(f"[config] saved, but applying it while running failed: "
+                      f"{type(e).__name__}: {e}")
+        return web.json_response({"ok": True, "live": False,
+                                  "error": f"{type(e).__name__}: {e}"})
+    if r is None:
+        return web.json_response({"ok": True, "live": None})
+    return web.json_response({"ok": True, "live": True,
+                              "applied": r["applied"], "failed": r["failed"],
+                              "restart": r["restart"]})
 
 
 @routes.post("/api/config-path")

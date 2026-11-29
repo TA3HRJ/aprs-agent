@@ -171,6 +171,13 @@ def _mask_secret(value: str) -> str:
 
 
 class ImapReceiver(Extension):
+    def adopt(self, old: Extension) -> None:
+        """Across a live Save: the rate windows and message numbers, and the
+        read position in mta_log while it is still the same file."""
+        super().adopt(old)
+        if (old._config.get("mta_log") or "") == (self._config.get("mta_log") or ""):
+            self._mta_pos = old._mta_pos
+            self._mta_ino = old._mta_ino
 
     def __init__(self, config: dict):
         self._config = config

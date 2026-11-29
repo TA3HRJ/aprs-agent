@@ -193,7 +193,7 @@ All settings are in `aprsconfig.toml`.
 The file is fully self-documented with comments.
 In the GUI, all settings can be edited in the form — no manual file editing needed.
 
-> **Save writes the file, it doesn't restart the agent.** If the agent is already running, a changed setting (a new AI provider, a different notify channel, …) only takes effect after you Stop and Start it again — the Web GUI shows a reminder in the log when you Save while running.
+> **Save reaches the running agent without a restart (Web GUI).** Modules whose settings changed (beacon, bridges, AI gateway, logger) switch to the new settings at once, and the APRS-IS connection and counters carry on. The connection itself (server, port, callsign, filter, world feed) and the monitor and station AI settings still need Stop and Start; the log names them when they change. The fixed beacon also notices a hand edit of the config file within 30 s.
 
 ### Minimum required settings
 

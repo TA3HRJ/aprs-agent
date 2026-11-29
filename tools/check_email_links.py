@@ -223,7 +223,7 @@ def main() -> int:
     # 9
     default = config.DEFAULTS["extensions"]["smtp"].get("allow_links")
     src = (Path(__file__).resolve().parent.parent / "web_gui.py").read_text(encoding="utf-8")
-    tail = src.split("elif cls is SmtpEmailer:", 1)[1][:400] if "elif cls is SmtpEmailer:" in src else ""
+    tail = src.split("if name == \"smtp\":", 1)[1][:400] if "if name == \"smtp\":" in src else ""
     gated = 'cfg.get("allow_links")' in tail
     off, _ = bridge(None)
     MAILS.clear()

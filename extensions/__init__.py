@@ -82,6 +82,48 @@ class Extension(ABC):
         """
         pass
 
+    # ── Applied while the agent runs (live_apply.py) ──────────────────
+    # A Save in the web GUI used to need Stop and Start, which dropped the
+    # APRS-IS connection and the run's counters to change one beacon field
+    # (F-2026-11-29-05). Now an extension whose section changed is built
+    # again beside the running one, takes over what must not restart from
+    # zero, and the old one is closed.
+
+    # What a rebuilt extension takes over from the one it replaces: message
+    # numbers (a reused number is acked for the wrong message) and the
+    # per-person rate windows (a Save must not reset an abuse limit).
+    _carry: tuple = ("_msg_counter", "_sent_at")
+
+    def reconfigure(self, config: dict) -> bool:
+        """Take a new config section in place. False: build me again."""
+        return False
+
+    def adopt(self, old: "Extension") -> None:
+        """Take over state from the instance this one replaces."""
+        for attr in self._carry:
+            if attr in vars(old):
+                setattr(self, attr, getattr(old, attr))
+
+    async def close(self) -> None:
+        """Stop this instance's own background tasks.
+
+        Every task an extension starts is held in an attribute (an unheld
+        task can be collected mid-flight), or in a dict of them, so that is
+        where they are found.
+        """
+        tasks = []
+        for v in list(vars(self).values()):
+            if isinstance(v, asyncio.Task):
+                tasks.append(v)
+            elif isinstance(v, dict):
+                tasks += [t for t in list(v.values())
+                          if isinstance(t, asyncio.Task)]
+        tasks = [t for t in tasks if not t.done()]
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=5)
+
     # ── Did it work? ──────────────────────────────────────────────────
     # Class attributes, so an extension needs no constructor to have a
     # sane starting state; marking creates instance attributes.
@@ -222,6 +264,12 @@ class ExtensionRegistry:
         """
         for ext in cls._extensions:
             ext.set_own_writer(queue)
+
+    @classmethod
+    def replace(cls, exts: "list[Extension]") -> None:
+        """Swap the whole set at once. A new list, not a mutation: a
+        broadcast already walking the old list finishes on it."""
+        cls._extensions = list(exts)
 
     @classmethod
     def clear(cls) -> None:

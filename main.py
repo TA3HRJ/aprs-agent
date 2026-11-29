@@ -77,7 +77,7 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def register_extensions(config: dict) -> None:
+def register_extensions(config: dict, config_path: str = "") -> None:
     """Instantiate and register enabled extensions."""
     ext_cfg = config.get("extensions", {})
 
@@ -100,7 +100,8 @@ def register_extensions(config: dict) -> None:
 
     if ext_cfg.get("fixed_beacon", {}).get("enabled"):
         try:
-            ExtensionRegistry.register(FixedBeacon(ext_cfg["fixed_beacon"]))
+            # the path: a position edited in the file goes on air too
+            ExtensionRegistry.register(FixedBeacon(ext_cfg["fixed_beacon"], config_path))
         except ValueError as e:
             print(f"ERROR: {e}", file=sys.stderr)
             sys.exit(1)
@@ -178,7 +179,7 @@ async def main() -> None:
         ext_con_store = ext_server_module.ConStore()
 
     # Register extensions
-    register_extensions(config)
+    register_extensions(config, args.config)
 
     # Start APRS-IS connection loop (never returns)
     await aprs_connection.start_server(config, ext_con_store)

@@ -1083,16 +1083,47 @@ class AIGateway(Extension):
         self._no_ack_until: dict[str, float] = {}
         # addressee -> when each packet to it went out, within _TX_CAP_S
         self._tx_times: dict[str, list] = {}
-        self._provider = config.get("provider", AI_DEFAULT_PROVIDER)
-        self._base_url = config.get("base_url", "") or _PROVIDER_URLS.get(
-            self._provider, "")
-        self._model = config.get("model", "") or _PROVIDER_MODELS.get(
-            self._provider, "")
+        self._derive()
         self.log(
             f"initialized | provider={self._provider} "
             f"| model={self._model} "
             f"| callsign={config.get('callsign', '')}"
         )
+
+    def _derive(self) -> None:
+        """Provider, endpoint and model from the current config section.
+
+        Called again whenever the section is replaced. The file re-read below
+        used to swap the section and keep the provider from start, so a
+        provider changed while running was asked with the new key at the old
+        endpoint (F-2026-11-29-05).
+        """
+        cfg = self._config
+        self._provider = cfg.get("provider", AI_DEFAULT_PROVIDER)
+        self._base_url = cfg.get("base_url", "") or _PROVIDER_URLS.get(
+            self._provider, "")
+        self._model = cfg.get("model", "") or _PROVIDER_MODELS.get(
+            self._provider, "")
+
+    def reconfigure(self, config: dict) -> bool:
+        """A live Save (live_apply.py): take the new section in place.
+
+        In place, not rebuilt: this instance holds the conversations, the
+        answers kept for retries, the resends waiting for an ack and the
+        per-sender limits, and none of that should end because a setting
+        changed. A section that fails validation raises and changes nothing.
+        """
+        old = self._config
+        self._config = config
+        try:
+            self._validate()
+        except Exception:
+            self._config = old
+            raise
+        self._derive()
+        self.log(f"settings applied while running | provider={self._provider} "
+                 f"| model={self._model} | callsign={config.get('callsign', '')}")
+        return True
 
     def _live_config(self) -> dict:
         """The gateway's own config section, re-read when the file changes.
@@ -1122,6 +1153,7 @@ class AIGateway(Extension):
                                 len(fresh.get("whitelist") or []),
                                 fresh.get("enabled")))
                 self._config = fresh
+                self._derive()
         except Exception as e:
             self.warn(f"config reload failed, keeping previous: {e}")
         return self._config

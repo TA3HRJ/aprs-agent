@@ -8997,3 +8997,76 @@ way (lat/lon typed, the file edited) shows its own ten characters.
 Check: `check_locator_roundtrip` rule 5, seen failing on v3.3.19 (no
 `bcnLocShown`) and with the shown locator always ten characters (4
 problems). Tried in the local panel: KM38nl, Save, reload, KM38nl.
+
+## F-2026-11-29-05 — a Save reached the running agent only after Stop and Start
+
+**Fixed in v3.3.21.**
+
+**Reported by:** the operator, with an aprs.fi screenshot: TA3HX-5 shown in
+Yamanlar, 2.5 km from the station, asking why it showed an unrelated place.
+
+**Measured.** The registry held TA3HX-5 at 38.47917, 27.125 (the centre of
+KM38nl), last heard 11:51:40 UTC. The config file held 3827.70N 02706.07E,
+written 12:04:41 UTC. The agent's run had started 10:36 UTC (the v3.3.20
+deploy) and had read the KM38nl centre saved earlier from the form. So
+the panel had said "saved" and the beacon would have kept the old position
+until the next restart. I restarted it, and at 12:07:28 UTC it sent
+3827.70N 02706.07E. That restart cost the run's counters and about 20 s of
+feed.
+
+**Cause.** `save_config` wrote the file and nothing else. Since v3.0.3
+(2026-07-24) the only answer to that was a log line asking for Stop and
+Start. That line was easy to miss, and Stop and Start drops the APRS-IS
+connection and the run's counters. The operator remembered the web GUI's
+Save-then-reload as the cure. That reload was the page's (v3.3.18-20, the
+locator shown back); it never touched the agent.
+
+**Found on the way** (both seen through `check_live_apply`):
+- **The AI gateway's provider did not follow a running change.** The
+  gateway re-reads its section from the file (for the whitelist) but kept
+  provider, endpoint and model from Start. A provider changed while running
+  was asked with the new key at the old endpoint.
+- **The beacon accepted latitudes that are not APRS.** Its validation
+  checked length and hemisphere only, so `38.4N` passed and would have gone
+  on air as `!38.4N/...`.
+
+**Fix.**
+- **Save applies live** (`live_apply.py`). It runs on the agent's own loop.
+  - Only extensions whose section changed are touched. SMTP also follows a
+    change to IMAP, whose section it reads.
+  - The AI gateway takes the new section in place, so conversations, kept
+    answers and resends waiting for an ack survive.
+  - The others are built again through the same factory Start uses
+    (`_build_ext`). Each new instance takes over message numbers and rate
+    windows, plus the Telegram update offset and the SMTP code-mail limits.
+    The new set is swapped into the registry in one step, the old instances
+    are closed (their tasks cancelled; the logger closes only its own file
+    handler and ends its compression thread), and the new ones are started.
+  - The running config's sections are updated in place, because the
+    silence, propagation and station-AI loops hold references into them.
+    `ai_ok` is now read on every scan.
+  - Connection settings (server, port, callsign, filter, world feed, rate
+    limit, repeater DB, extension server) and the monitor and station AI
+    loops still need Stop and Start. The panel names them when they change.
+  - A section that fails to build leaves the old instance and the old
+    section running, and is named in the log.
+- **The beacon follows the file** (also for `main.py`). It stats the config
+  every 30 s between beacons and sends at once when an on-air field changed.
+  A locator-only change sends nothing. A section that does not validate is
+  logged and ignored.
+- **Beacon validation** requires DDMM.mmN/S and DDDMM.mmE/W (spaces allowed
+  for ambiguity), minutes under 60 and degrees in range.
+- **The AI gateway** re-derives provider, endpoint and model whenever its
+  section changes.
+
+Check: `check_live_apply`, seen failing on v3.3.20 (10 problems). Seven
+single mutations of the new code are each caught: the in-place section
+update, the provider re-derive, the Telegram carry, the locator-only
+compare, the registry swap, closing the old instance and the logger's
+handler removal. The handler one survived the first version of the check
+and needed a case with file logging switched off. Tried in the local panel
+against a fake APRS-IS server. The latitude was changed and saved without
+Stop: the new beacon went out within a second, the server saw one login
+only, and the log said "Applied to the running agent, no restart:
+fixed_beacon". A callsign change was answered with "Takes effect only after
+Stop and Start: callsign".

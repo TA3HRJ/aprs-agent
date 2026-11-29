@@ -228,10 +228,14 @@ if(t==="dark"){var m=document.querySelector('meta[name="theme-color"]');if(m)m.c
   </ol>
 
   <div class="callout warn">
-    <strong>Kaydet, çalışan ajanı yeniden başlatmaz.</strong> Ajan zaten çalışırken bir ayarı değiştirip
-    (ör. AI sağlayıcısı, bildirim kanalı) Kaydet'e basarsanız, değişiklik dosyaya yazılır ama çalışan
-    ajan bunu görmez — devreye girmesi için <strong>■ Durdur</strong> sonra <strong>▶ Başlat</strong>
-    gerekir. Web GUI çalışırken Kaydet'e basıldığında log penceresinde bu hatırlatmayı gösterir.
+    <strong>Kaydet, çalışan ajana yeniden başlatmadan uygulanır.</strong> Web GUI'de ajan çalışırken
+    Kaydet'e basarsanız ayarı değişen modüller (beacon, köprüler, AI gateway, logger) hemen yeni
+    ayarla çalışır. APRS-IS bağlantısı kopmaz, süre ve sayaçlar sıfırlanmaz. Beacon yeni konumu
+    hemen gönderir. Log penceresi neyin uygulandığını yazar.
+    Bağlantının kendisi (sunucu, port, çağrı işareti, istasyon filtresi, dünya akışı) ile monitör ve
+    istasyon AI ayarları yalnızca <strong>■ Durdur</strong> sonra <strong>▶ Başlat</strong> ile
+    geçerli olur. Bunlar değiştiğinde log adlarını yazar. Masaüstü GUI'de her değişiklik için hâlâ
+    Durdur/Başlat gerekir.
   </div>
 
   <h2>Bağlantı Sekmesi</h2>
@@ -1251,11 +1255,14 @@ if(t==="dark"){var m=document.querySelector('meta[name="theme-color"]');if(m)m.c
   </ol>
 
   <div class="callout warn">
-    <strong>Save writes the file, it doesn't restart the agent.</strong> If you change a setting
-    (a different AI provider, a new notify channel, …) while the agent is already running and click
-    Save, the change is written to disk but the running agent doesn't see it — it only takes effect
-    after <strong>■ Stop</strong> then <strong>▶ Start</strong>. The Web GUI shows this reminder in
-    the log whenever you Save while running.
+    <strong>Save reaches the running agent without a restart.</strong> In the Web GUI, a Save while
+    the agent runs puts the modules whose settings changed (beacon, bridges, AI gateway, logger) on
+    the new settings at once. The APRS-IS connection stays up, and the run time and counters carry on.
+    The beacon sends a new position straight away. The log says what was applied.
+    The connection itself (server, port, callsign, station filter, world feed) and the monitor and
+    station AI settings still take effect only after <strong>■ Stop</strong> then
+    <strong>▶ Start</strong>, and the log names them when they change. In the desktop GUI every
+    change still needs Stop and Start.
   </div>
 
   <h2>Connection Tab</h2>

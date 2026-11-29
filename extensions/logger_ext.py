@@ -89,6 +89,8 @@ class _GzipRotatingHandler(logging.handlers.RotatingFileHandler):
         base = self.baseFilename
         while True:
             plain = self._pending.get()
+            if plain is None:       # the handler was closed (a live Save)
+                return
             try:
                 if self.backupCount <= 0:
                     os.remove(plain)
@@ -114,6 +116,7 @@ class Logger(Extension):
     def __init__(self, config: dict):
         self._config = config
         self._file: Optional[logging.Logger] = None
+        self._handler: Optional[logging.Handler] = None
         path = str(config.get("log_file", "") or "").strip()
         if path:
             try:
@@ -136,6 +139,7 @@ class Logger(Extension):
                 lg.propagate = False        # never climb back into stderr
                 lg.handlers = [h]
                 self._file = lg
+                self._handler = h
             except Exception as e:
                 self.error(f"packet log file unusable ({path}): {e}")
 
@@ -147,6 +151,25 @@ class Logger(Extension):
                 self._file.info(line)
             except Exception:
                 pass        # a full disk must not stop the agent
+
+    async def close(self) -> None:
+        """A live Save replaced this logger. The new one has already put its
+        own handler on the shared logger; close only ours, and end its
+        compression worker, or every Save would leave a file and a thread."""
+        await super().close()
+        h = self._handler
+        self._handler = None
+        if h is None:
+            return
+        if self._file is not None and h in self._file.handlers:
+            self._file.removeHandler(h)
+        try:
+            h.close()
+        except Exception:
+            pass
+        pending = getattr(h, "_pending", None)
+        if pending is not None:
+            pending.put(None)
 
     @property
     def name(self) -> str:

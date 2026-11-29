@@ -113,6 +113,9 @@ def _to_text(s: str) -> str:
 
 
 class Telegram(Extension):
+    # Carried across a live Save (live_apply.py): the update offset, so a
+    # rebuilt poller does not read the last batch again, and the bot's name.
+    _carry = Extension._carry + ("_last_update_id", "bot_username")
 
     def __init__(self, config: dict):
         self._config = config

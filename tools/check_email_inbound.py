@@ -210,9 +210,9 @@ async def run() -> list:
 
     # 11
     src = (ROOT / "web_gui.py").read_text(encoding="utf-8")
-    im = src.split("elif cls is ImapReceiver:", 1)
+    im = src.split("if name == \"imap\":", 1)
     ok_im = len(im) == 2 and 'cfg.get("allow_links")' in im[1][:400] and "set_links" in im[1][:400]
-    sm_part = src.split("elif cls is SmtpEmailer:", 1)[-1][:900]
+    sm_part = src.split("if name == \"smtp\":", 1)[-1][:900]
     ok_sm = "set_reply_domain" in sm_part and 'im.get("allow_links")' in sm_part \
         and 'im.get("maildir")' in sm_part
     print(f" 11 web GUI: imap links gated {ok_im}, reply domain gated {ok_sm}")

@@ -172,6 +172,9 @@ bağlantıyı kaldırır.
 class SmtpEmailer(Extension):
     """Forwards APRS messages to email via SMTP."""
 
+    # Carried across a live Save (live_apply.py): the code-mail limits.
+    _carry = Extension._carry + ("_code_at", "_addr_codes", "_codes")
+
     def __init__(self, config: dict):
         self._config = config
         self._validate()
