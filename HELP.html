@@ -849,7 +849,7 @@ if(t==="dark"){var m=document.querySelector('meta[name="theme-color"]');if(m)m.c
       <p>Geçidi işleten kişiye kalan üç şey:</p>
       <ul>
         <li><strong>Bulunabilir olun.</strong> <code>status_text</code>, hizmeti
-            kimin işlettiğini APRS durum paketi olarak duyurur.</li>
+            kimin işlettiğini APRS durum paketi olarak duyurur; panelde AI Gateway → Status.</li>
         <li><strong>Çıktıyı sınırlandırın.</strong> Cevaplarınızı başka
             lisanslıların vericileri yayınlar. <code>system_prompt</code> onları
             amatör telsiz kuralları içinde tutmanın yeridir.</li>
@@ -933,6 +933,7 @@ if(t==="dark"){var m=document.querySelector('meta[name="theme-color"]');if(m)m.c
 <tr><td><span class="field-name">Art arda soru</span></td><td>Bir gönderenin beklemeden art arda sorabileceği soru sayısı (varsayılan 4). Hakkı biten kişiye ne kadar bekleyeceğini söyleyen tek bir mesaj gönderilir; ısrarla soranlara tekrar tekrar yazılmaz. <code>0</code> = sınır yok.</td><td><span class="badge opt">İsteğe bağlı</span></td></tr>
 <tr><td><span class="field-name">Dolum (saniye)</span></td><td>Bu kadar saniyede bir soru hakkı geri gelir (varsayılan 180). Boşta kalan gönderen hakkını tam sayıya kadar biriktirir. <code>0</code> = sınır yok.</td><td><span class="badge opt">İsteğe bağlı</span></td></tr>
 <tr><td><span class="field-name">Günlük tavan</span></td><td>Tüm gönderenler için günde yanıtlanan toplam soru (varsayılan <code>0</code> = tavan yok). Kişi başı sınır, çok sayıda yabancının birer soru sormasına karşı korumaz — sunucuyu kendi donanımında çalıştıran ve ücretli bir AI sağlayıcı kullananlar için önemlidir.</td><td><span class="badge opt">İsteğe bağlı</span></td></tr>
+<tr><td><span class="field-name">Status</span></td><td>Gateway çağrı işaretinden, hizmeti kimin işlettiğini söyleyen bir APRS status paketi; aprs.fi bunu <em>Last status</em> olarak gösterir. En çok 62 karakter, boş bırakılırsa gönderilmez. <em>Status aralığı</em> ne sıklıkla gideceğini söyler (dakika; <code>0</code> = hiç). Örnek: <code>AI gateway operated by TA1ABC</code></td><td><span class="badge opt">İsteğe bağlı</span></td></tr>
     </table>
   </div>
 
@@ -1893,7 +1894,7 @@ if(t==="dark"){var m=document.querySelector('meta[name="theme-color"]');if(m)m.c
       <p>What that leaves with the person running a gateway:</p>
       <ul>
         <li><strong>Be findable.</strong> <code>status_text</code> announces who
-            operates the service as an APRS status packet.</li>
+            operates the service as an APRS status packet; in the panel, AI Gateway → Status.</li>
         <li><strong>Constrain the output.</strong> Other licensees transmit your
             replies; <code>system_prompt</code> is where you keep them inside
             amateur rules.</li>
@@ -1976,6 +1977,7 @@ if(t==="dark"){var m=document.querySelector('meta[name="theme-color"]');if(m)m.c
 <tr><td><span class="field-name">Questions in a row</span></td><td>How many a sender may ask back to back before being asked to wait (default 4). Someone who runs out is told once, with the wait in minutes — not once per message, which would answer a hammering sender with hammering of our own. <code>0</code> = no limit.</td><td><span class="badge opt">Optional</span></td></tr>
 <tr><td><span class="field-name">Refill (seconds)</span></td><td>One more question per this many seconds (default 180), building back up to the full burst once idle. <code>0</code> = no limit.</td><td><span class="badge opt">Optional</span></td></tr>
 <tr><td><span class="field-name">Daily ceiling</span></td><td>Total questions answered per day across all senders (default <code>0</code> = no ceiling). Per-sender limits do nothing against many strangers asking once each, which matters most if you run this on your own hardware against a paid AI provider.</td><td><span class="badge opt">Optional</span></td></tr>
+<tr><td><span class="field-name">Status</span></td><td>An APRS status packet from the gateway callsign saying who runs the service; aprs.fi shows it as <em>Last status</em>. Up to 62 characters; left empty, none is sent. <em>Status interval</em> sets how often it goes out (minutes; <code>0</code> = never). Example: <code>AI gateway operated by TA1ABC</code></td><td><span class="badge opt">Optional</span></td></tr>
     </table>
   </div>
 

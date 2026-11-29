@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail if a fixed-beacon setting has no field in the web panel.
+"""Fail if a fixed-beacon setting, or a status setting, has no field in the web panel.
 
 2026-11-30: the operator went to change the beacon's status text and found
 no field for it. `status_text` had been read by the beacon since it was
@@ -13,6 +13,9 @@ What must hold:
   2. each of them is filled from the stored section when the panel loads
   3. the status field is limited to the 62 characters the beacon sends, and
      says so in both languages
+  4. the AI gateway's status_text and status_interval_mins, which had no
+     field either, are posted, filled on load (ai.<key>) and explained in
+     both languages
 
 Usage:  python tools/check_beacon_form.py
 Exit code 1 on failure.
@@ -50,12 +53,23 @@ def main() -> int:
     ):
         if needle not in html:
             p.append(f"3: missing: {what}")
+    m = re.search(r"ai_gateway:\(function\(\)\{(.*?)\}\)\(\),", html, re.S)
+    ai_save = m.group(1) if m else ""
+    for k in ("status_text", "status_interval_mins"):
+        if not re.search(r"\b%s:" % k, ai_save):
+            p.append(f"4: Save does not post ai_gateway.{k}")
+        if not re.search(r"\bai\.%s\b" % k, html):
+            p.append(f"4: the panel never fills ai_gateway.{k}")
+    for needle in ('<input id="f-ai-status" type="text" maxlength="62">',
+                   'ai_status_hint:"An APRS status packet', 'ai_status_hint:"Gateway çağrı'):
+        if needle not in html:
+            p.append(f"4: missing: {needle}")
     for x in p:
         print("  FAIL", x)
     if p:
         print(f"FAIL: {len(p)} problem(s)")
         return 1
-    print(f"OK: all {len(keys)} fixed-beacon settings have a field in the web panel")
+    print(f"OK: all {len(keys)} fixed-beacon settings and the AI gateway's status have a field in the web panel")
     return 0
 
 

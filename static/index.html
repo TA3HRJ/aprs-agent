@@ -753,6 +753,8 @@ body.public #about-gw-link{display:none!important}
   <div class="entry-row"><label data-i="ai_rate_burst">Questions in a row</label><input id="f-ai-rate-burst" type="number" min="0" max="50" style="max-width:110px"><div class="hint" data-i="ai_rate_burst_hint">How many a sender may ask back to back before being asked to wait. 0 = no limit</div></div>
   <div class="entry-row"><label data-i="ai_rate_refill">Refill (seconds)</label><input id="f-ai-rate-refill" type="number" min="0" max="86400" style="max-width:110px"><div class="hint" data-i="ai_rate_refill_hint">One more question per this many seconds, back up to the burst once idle. 0 = no limit</div></div>
   <div class="entry-row"><label data-i="ai_daily_limit">Daily ceiling</label><input id="f-ai-daily-limit" type="number" min="0" max="100000" style="max-width:110px"><div class="hint" data-i="ai_daily_limit_hint">Total questions answered per day across ALL senders. 0 = no ceiling. Per-sender limits do not protect you from many strangers asking once each</div></div>
+  <div class="entry-row"><label data-i="ai_status">Status</label><input id="f-ai-status" type="text" maxlength="62"><div class="hint" data-i="ai_status_hint">An APRS status packet from the gateway callsign naming who runs it; aprs.fi shows it as Last status. Up to 62 characters, empty for none.</div></div>
+  <div class="entry-row"><label data-i="ai_status_int">Status interval (minutes)</label><input id="f-ai-status-int" type="number" min="0" max="1440" style="max-width:110px"><div class="hint" data-i="ai_status_int_hint">How often the status goes out. 0 = never.</div></div>
 </div></div>
 
 <!-- EMAIL -->
@@ -1138,6 +1140,7 @@ const S={en:{
   ai_wl_enabled:"Whitelist",ai_wl_sub:"Only respond to listed callsigns",ai_whitelist:"Allowed Callsigns",ai_whitelist_hint:"Wildcards OK",
   ai_rate_burst:"Questions in a row",ai_rate_burst_hint:"How many a sender may ask back to back before being asked to wait. 0 = no limit",
   ai_rate_refill:"Refill (seconds)",ai_rate_refill_hint:"One more question per this many seconds, back up to the burst once idle. 0 = no limit",
+  ai_status:"Status",ai_status_hint:"An APRS status packet from the gateway callsign naming who runs it; aprs.fi shows it as Last status. Up to 62 characters, empty for none.",ai_status_int:"Status interval (minutes)",ai_status_int_hint:"How often the status goes out. 0 = never.",
   ai_daily_limit:"Daily ceiling",ai_daily_limit_hint:"Total questions answered per day across ALL senders. 0 = no ceiling. Per-sender limits do not protect you from many strangers asking once each",
   email_send_title:"Send — Radio → Email (SMTP)",email_recv_title:"Receive — Email → Radio (IMAP)",
   smtp_enabled:"SMTP Send",smtp_server:"SMTP Server",smtp_user:"Username",smtp_pass:"Password",smtp_senders:"Allowed APRS senders",smtp_recip:"Allowed APRS recipients",
@@ -1300,6 +1303,7 @@ const S={en:{
   ai_wl_enabled:"Whitelist",ai_wl_sub:"Sadece listedeki çağrı işaretlerine yanıt ver",ai_whitelist:"İzin Verilen Çağrı İşaretleri",ai_whitelist_hint:"Joker karakter OK",
   ai_rate_burst:"Art arda soru",ai_rate_burst_hint:"Bir gönderenin beklemesi istenmeden art arda sorabileceği soru sayısı. 0 = sınırsız",
   ai_rate_refill:"Dolum (saniye)",ai_rate_refill_hint:"Bu kadar saniyede bir soru hakkı geri gelir; boşta kaldıkça tekrar tam sayıya çıkar. 0 = sınırsız",
+  ai_status:"Status",ai_status_hint:"Gateway çağrı işaretinden, onu kimin işlettiğini söyleyen bir APRS status paketi; aprs.fi bunu Last status olarak gösterir. En çok 62 karakter, boş bırakılırsa gönderilmez.",ai_status_int:"Status aralığı (dakika)",ai_status_int_hint:"Status'ün ne sıklıkla gönderileceği. 0 = hiç.",
   ai_daily_limit:"Günlük tavan",ai_daily_limit_hint:"TÜM gönderenler için günde yanıtlanan toplam soru. 0 = tavan yok. Kişi başı sınır, çok sayıda yabancının birer soru sormasına karşı korumaz",
   email_send_title:"Gönder — Telsiz → E-Posta (SMTP)",email_recv_title:"Al — E-Posta → Telsiz (IMAP)",
   smtp_enabled:"SMTP Gönder",smtp_server:"SMTP Sunucusu",smtp_user:"Kullanıcı adı",smtp_pass:"Şifre",smtp_senders:"İzin verilen APRS göndericileri",smtp_recip:"İzin verilen APRS alıcıları",
@@ -1585,7 +1589,7 @@ function loadCfg(cfg){
   // operator the gateway is unlimited when it is not.
   $('f-ai-rate-burst').value=(ai.rate_burst===undefined||ai.rate_burst===null)?4:ai.rate_burst;
   $('f-ai-rate-refill').value=(ai.rate_refill_s===undefined||ai.rate_refill_s===null)?180:ai.rate_refill_s;
-  $('f-ai-daily-limit').value=ai.daily_limit||0;
+  $('f-ai-daily-limit').value=ai.daily_limit||0;$('f-ai-status').value=ai.status_text||'';$('f-ai-status-int').value=ai.status_interval_mins||0;
   const im=(cfg.extensions||{}).imap||{};$('f-imap-enabled').checked=im.enabled||false;$('f-imap-server').value=im.imap_server||'';$('f-imap-user').value=im.imap_username||'';
   $('f-imap-pass').value=im.imap_password||'';$('f-imap-interval').value=im.poll_interval_mins||5;$('f-imap-from').value=im.from_callsign||'';$('f-imap-allowed').value=csv(im.allowed_senders);$('f-imap-links').checked=im.allow_links===true;$('f-imap-maildir').value=im.maildir||'';$('f-imap-domain').value=im.mail_domain||'';$('f-imap-authserv').value=im.auth_serv_id||'';
   const sm=(cfg.extensions||{}).smtp||{};$('f-smtp-enabled').checked=sm.enabled||false;$('f-smtp-server').value=sm.smtp_server||'';$('f-smtp-user').value=sm.smtp_username||'';
@@ -1626,7 +1630,9 @@ function getCfg(){return{
         base_url:$('f-ai-base-url').value.trim(),model:$('f-ai-model').value.trim(),system_prompt:$('f-ai-system-prompt').value,trigger_prefix:$('f-ai-trigger-prefix').value.trim(),trigger_aliases:lst($('f-ai-trigger-aliases').value),extra_sms:parseInt($('f-ai-extra-sms').value)||0,whitelist_enabled:$('f-ai-wl-enabled').checked,whitelist:lst($('f-ai-whitelist').value),
         rate_burst:numOr($('f-ai-rate-burst').value,4),
         rate_refill_s:numOr($('f-ai-rate-refill').value,180),
-        daily_limit:numOr($('f-ai-daily-limit').value,0)};
+        daily_limit:numOr($('f-ai-daily-limit').value,0),
+        status_text:$('f-ai-status').value.trim(),
+        status_interval_mins:numOr($('f-ai-status-int').value,0)};
     })(),
     imap:{enabled:$('f-imap-enabled').checked,imap_server:$('f-imap-server').value.trim(),imap_username:$('f-imap-user').value.trim(),imap_password:$('f-imap-pass').value,poll_interval_mins:parseInt($('f-imap-interval').value)||5,from_callsign:$('f-imap-from').value.trim().toUpperCase(),allowed_senders:lst($('f-imap-allowed').value),allow_links:$('f-imap-links').checked,maildir:$('f-imap-maildir').value.trim(),mail_domain:$('f-imap-domain').value.trim().toLowerCase(),auth_serv_id:$('f-imap-authserv').value.trim()},
     smtp:{enabled:$('f-smtp-enabled').checked,smtp_server:$('f-smtp-server').value.trim(),smtp_username:$('f-smtp-user').value.trim(),smtp_password:$('f-smtp-pass').value,allowed_senders:lst($('f-smtp-senders').value),allowed_recipients:lst($('f-smtp-recip').value),allowed_receiver_emails:lst($('f-smtp-emails').value),from_email:$('f-smtp-from').value.trim(),allow_links:$('f-smtp-links').checked,links_smtp_server:$('f-smtp-links-server').value.trim()||'localhost:25',links_from_email:$('f-smtp-links-from').value.trim()},

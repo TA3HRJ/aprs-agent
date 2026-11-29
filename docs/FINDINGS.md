@@ -9148,3 +9148,5 @@ The landing site's changes from the same review live in the site repo: English t
 **Check:** `check_beacon_form`. Every key of the fixed_beacon section in `config.DEFAULTS` must be posted by Save and filled on load. It failed on v3.3.23 with 5 problems.
 
 **Tried in the local panel:** typed a status and saved. The config file held it, and after a reload the field showed it.
+
+**Follow-up, v3.3.25:** the AI gateway's `status_text` and `status_interval_mins` now have fields too: AI Gateway → Status and Status interval. They are filled on load, posted on Save and taken live. Its `wx_radius_km` still has no field; that was out of scope for this request. `check_beacon_form` item 4 failed on v3.3.24 with 7 problems.
