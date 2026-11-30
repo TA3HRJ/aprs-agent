@@ -21,7 +21,7 @@ from typing import Any
 
 # Single source of truth for the application version.
 # Imported by aprs_connection.py (for the APRS-IS login banner) and gui.py.
-VERSION = "3.3.26"
+VERSION = "3.3.27"
 
 # The APRS destination ("tocall") on every packet this program sends -
 # message replies, acks, bridged messages, status and the beacon. APRAGT is
@@ -325,6 +325,11 @@ DEFAULTS: dict[str, Any] = {
             # nearest that did was 213 km off. The answer always names the
             # distance, so a reader can judge a far one for themselves.
             "wx_radius_km": 250,
+            # What a sender is told when held back by the per-sender limit
+            # ({m} = minutes to wait) or by the daily ceiling. Empty = the
+            # gateway's own wording. Cut to 64 characters, one APRS message.
+            "rate_notice": "",
+            "daily_notice": "",
             # An APRS status packet naming who operates this gateway.
             # The addressee is not a callsign and identifies software,
             # not a station — but somebody who meets it on aprs.fi

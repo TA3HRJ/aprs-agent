@@ -14,6 +14,13 @@ What must hold:
   2. every posted key is filled when the panel loads (loadCfg reads it)
   3. NO_FIELD lists only keys that exist in DEFAULTS and really have no
      field, so the list cannot go stale when one gets a field
+  4. the AI gateway's two notice fields show the gateway's own wording as
+     their placeholder (empty = that wording) and stop at the 64 characters
+     it sends
+
+v3.3.27: the public page's six settings and the two notice texts got fields
+on the operator's decision; the six left are server paths and a secret,
+written once when the server is set up.
 
 A key on the NO_FIELD list is set in the config file only. That is a
 decision, so it is written down here rather than left to be rediscovered.
@@ -33,10 +40,9 @@ sys.path.insert(0, str(ROOT))
 import config  # noqa: E402
 
 # Set in the config file only; kept by apply_partial on a panel Save.
-# Not yet decided whether each should get a field (F-2026-11-30-02).
+# Server paths and a webhook secret, written once at setup; the operator
+# chose to leave them out of the panel (F-2026-11-30-02).
 NO_FIELD = {
-    "public_title", "public_subtitle", "public_home_url",
-    "public_contact_email", "public_base_url", "public_privacy_url",
     "extensions.logger.log_file", "extensions.logger.log_max_mb",
     "extensions.logger.log_backups", "extensions.logger.log_compress",
     "extensions.whatsapp.app_secret",
@@ -109,6 +115,19 @@ def main() -> int:
             p.append(f"2: the panel never fills {dotted}")
     for dotted in sorted(NO_FIELD - set(keys)):
         p.append(f"3: NO_FIELD lists {dotted}, which is not in DEFAULTS")
+    gw = (ROOT / "extensions" / "ai_gateway_ext.py").read_text(encoding="utf-8")
+    for fid, const in (("f-ai-rate-notice", "_DEFAULT_RATE_NOTICE"),
+                       ("f-ai-daily-notice", "_DEFAULT_DAILY_NOTICE")):
+        m = re.search(r'^%s = "(.*)"$' % const, gw, re.M)
+        want = m.group(1) if m else None
+        tag = re.search(r'<input id="%s"[^>]*>' % fid, html)
+        if not want or not tag:
+            p.append(f"4: {fid} or {const} not found")
+            continue
+        if f'placeholder="{want}"' not in tag.group(0):
+            p.append(f"4: {fid} placeholder is not the gateway's own text: {want}")
+        if 'maxlength="64"' not in tag.group(0):
+            p.append(f"4: {fid} is not limited to the 64 characters sent")
     for x in p:
         print("  FAIL", x)
     if p:

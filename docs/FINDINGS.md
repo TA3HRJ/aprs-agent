@@ -9183,3 +9183,12 @@ The other 12 are listed by name in the check's `NO_FIELD`. Whether each should g
 - 5 mutations are caught: the loader line removed, a stale entry, an unknown entry, a top-level key dropped, a monitor key dropped.
 
 **Tried in the local panel:** typed 120 and pressed Save; the config file held `wx_radius_km = 120`, and after a reload the field showed 120. With 0, empty or −5, Save posts 250. The Turkish label and hint show after a language switch.
+
+**Follow-up, v3.3.27:** the operator decided.
+- **Fields added.**
+  - The public page's six settings (title, subtitle, Home link, page address, data contact, privacy link): under Connection, after Public View Port.
+  - The AI gateway's `rate_notice` and `daily_notice`. They are now in DEFAULTS as empty, which means the gateway's own wording; the panel shows that wording as the placeholder and stops at 64 characters.
+  - All eight are taken live. In the local panel, a Save changed the public page's title, header, canonical address, llms.txt and sitemap with no restart, and the gateway sent the custom notices.
+- **Kept in the config file**, named in `NO_FIELD`: the four logger file settings, `mta_log` and `app_secret`. They are server paths and a webhook secret, written once at setup.
+- **HELP had a "Title / Subtitle" row for a field that did not exist.** It is now six rows, one per field.
+- **`check_panel_fields`** item 4 checks that the notice placeholders equal the gateway's own text. The check fails on v3.3.26 with 8 problems.
