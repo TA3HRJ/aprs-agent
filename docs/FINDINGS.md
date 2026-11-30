@@ -9150,3 +9150,36 @@ The landing site's changes from the same review live in the site repo: English t
 **Tried in the local panel:** typed a status and saved. The config file held it, and after a reload the field showed it.
 
 **Follow-up, v3.3.25:** the AI gateway's `status_text` and `status_interval_mins` now have fields too: AI Gateway → Status and Status interval. They are filled on load, posted on Save and taken live. Its `wx_radius_km` still has no field; that was out of scope for this request. `check_beacon_form` item 4 failed on v3.3.24 with 7 problems.
+
+**Follow-up, v3.3.26:** `wx_radius_km` has a field now; see F-2026-11-30-02. "Out of scope" above should have been a question to the operator, not a note.
+
+---
+
+## F-2026-11-30-02 — 13 settings had no field in the web panel, and only one at a time was ever found
+
+**Partly fixed in v3.3.26.**
+
+**Reported by:** the operator, on hearing that the AI gateway's weather radius still had no field: they had not known, and had not been asked.
+
+**Measured.** Every key in `config.DEFAULTS`, compared with what the panel's Save (`getCfg`) posts. 13 keys are never posted:
+- top level: `public_title`, `public_subtitle`, `public_home_url`, `public_contact_email`, `public_base_url`, `public_privacy_url`
+- logger: `log_file`, `log_max_mb`, `log_backups`, `log_compress`
+- whatsapp: `app_secret`
+- imap: `mta_log`
+- ai_gateway: `wx_radius_km`
+
+A Save keeps all of them (`apply_partial`), so nothing is lost; they can only be changed in the config file. `rate_notice` and `daily_notice` (ai_gateway) are config-file only as well, but they are not in DEFAULTS, so this comparison does not see them.
+
+Each earlier gap was found by the operator reaching for a field that was not there: the beacon status (F-2026-11-30-01), then the gateway status. Nothing compared the whole list.
+
+**Fix.** AI Gateway → Weather radius (km). It is filled on load, posted on Save and taken live, because the gateway reads it from the live config for each question. A 0 or an unreadable value is saved as 250, because the gateway reads 0 as its default. HELP has a row in both languages.
+
+The other 12 are listed by name in the check's `NO_FIELD`. Whether each should get a field is not decided yet.
+
+**Check:** `check_panel_fields`.
+- Every DEFAULTS key must be posted by Save and filled on load, or be named in `NO_FIELD`.
+- A `NO_FIELD` entry that is posted, or is not in DEFAULTS, fails too, so the list cannot go stale.
+- It fails on v3.3.25 with 1 problem (`wx_radius_km`).
+- 5 mutations are caught: the loader line removed, a stale entry, an unknown entry, a top-level key dropped, a monitor key dropped.
+
+**Tried in the local panel:** typed 120 and pressed Save; the config file held `wx_radius_km = 120`, and after a reload the field showed 120. With 0, empty or −5, Save posts 250. The Turkish label and hint show after a language switch.
