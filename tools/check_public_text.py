@@ -60,7 +60,7 @@ _INTERNAL = [
     (r"\bF-20\d\d-\d\d-\d\d-\d\d\b|\bF-\d\d\b", "a finding id"),
     (r"\b(HANDOFF|FINDINGS|NEXT)\.md\b|SESSION-HANDOFF", "a working note by name"),
     (r"/etc/aprs-agent|aprs_stations\.db\?mode", "the live instance's server path"),
-    (r"\bvmi\d{5,}\b|contaboserver|duckdns|webmin|\bwg44\b", "a host of the live instance"),
+    (r"\bvmi\d{5,}\b|contaboserver|duckdns|webmin|\bwg44\b|admin\.aprsagent", "a host of the live instance"),
     (r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "an IP address"),
     (r"\bClaude Code\b|\bthis session\b|\bthe operator (?:chose|asked|said|wanted|approved)\b",
      "the assistant or a working conversation"),
