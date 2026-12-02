@@ -461,6 +461,21 @@ body.public .sb-toggle{display:none!important}
    does not run at all when the counter has no numbers yet. */
 body.public #about-gw-link{display:none!important}
 @media(max-width:700px){
+  /* Messages, 2026-12-03: six columns are wider than a phone, and the one
+     that matters - the text - sat off-screen to the right while its wrapping
+     made every visible row three lines tall. On a phone a message is a
+     block: time, direction, from, to and channel on one line, the text on
+     a full line under it (check_msg_phone). */
+  #msg-tbl thead{display:none}
+  #msg-tbl,#msg-tbl tbody{display:block;width:100%}
+  #msg-tbl tr{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;row-gap:3px;padding:7px 12px;border-bottom:1px solid var(--border2)}
+  #msg-tbl td{display:block;padding:0;border:0;max-width:none;background:none!important}
+  #msg-tbl td.m-time{font-size:11px;font-variant-numeric:tabular-nums}
+  #msg-tbl td.m-dir{font-size:10px}
+  #msg-tbl td.m-from,#msg-tbl td.m-to{font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  #msg-tbl td.m-from::after{content:" \2192";color:var(--dim);font-weight:400}
+  #msg-tbl td.m-chan{margin-left:auto}
+  #msg-tbl td.m-text{flex-basis:100%;white-space:normal;overflow-wrap:anywhere;font-size:13px;line-height:1.35;color:var(--fg)}
   /* The public header was 143 px of an 812 px screen: the subtitle wrapped
      to two lines and pushed the action buttons onto a row of their own.
      Letting the identity block shrink puts everything back on one row. */
@@ -2283,12 +2298,14 @@ function renderMsgs(){
       ?'<span style="background:rgba(98,160,234,.18);color:#8ab4f8;padding:1px 6px;border-radius:8px;font-size:10px">'+esc(m.channel)+'</span>'
       :'<span style="color:var(--dim);font-size:10px">APRS</span>';
     const bln=m.kind==='bulletin'?'<span style="color:#f5c211" title="bulletin">✦ </span>':'';
-    tr.innerHTML='<td style="color:var(--dim)">'+fmtClock(m.ts)+'</td>'+
-      '<td>'+arrow+'</td>'+
-      '<td style="color:'+(isTx?'var(--dim)':'var(--accent2)')+'">'+msgCs(m.from)+'</td>'+
-      '<td style="color:'+(isTx?'var(--accent2)':'var(--dim)')+'">'+msgCs(m.to)+'</td>'+
-      '<td>'+chan+'</td>'+
-      '<td style="white-space:normal;max-width:none" title="'+escA(m.text)+'">'+bln+esc(m.text)+'</td>';
+    // Each cell names its role: on a phone the row becomes a two-line block
+    // (check_msg_phone)
+    tr.innerHTML='<td class="m-time" style="color:var(--dim)">'+fmtClock(m.ts)+'</td>'+
+      '<td class="m-dir">'+arrow+'</td>'+
+      '<td class="m-from" style="color:'+(isTx?'var(--dim)':'var(--accent2)')+'">'+msgCs(m.from)+'</td>'+
+      '<td class="m-to" style="color:'+(isTx?'var(--accent2)':'var(--dim)')+'">'+msgCs(m.to)+'</td>'+
+      '<td class="m-chan">'+chan+'</td>'+
+      '<td class="m-text" style="white-space:normal;max-width:none" title="'+escA(m.text)+'">'+bln+esc(m.text)+'</td>';
     b.appendChild(tr);
   }
 }

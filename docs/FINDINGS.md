@@ -9192,3 +9192,30 @@ The other 12 are listed by name in the check's `NO_FIELD`. Whether each should g
 - **Kept in the config file**, named in `NO_FIELD`: the four logger file settings, `mta_log` and `app_secret`. They are server paths and a webhook secret, written once at setup.
 - **HELP had a "Title / Subtitle" row for a field that did not exist.** It is now six rows, one per field.
 - **`check_panel_fields`** item 4 checks that the notice placeholders equal the gateway's own text. The check fails on v3.3.26 with 8 problems.
+
+## F-2026-12-03-01 — on a phone the Messages tab showed every column but the message
+
+**Source:** the operator, from an iPhone (admin panel, kept view, filter "Dmw").
+
+The table has six columns: time, direction, from, to, channel, message. At
+375 px the first five fill the screen and Message sits to the right, reached
+only by a sideways scroll nobody would guess at. Its text wraps
+(`white-space:normal`) inside that unseen cell, so the visible rows grew to
+three lines of empty height. What was on screen was who wrote to whom, never
+what was written.
+
+**Fix, v3.3.28:** below 700 px the Messages table is laid out as blocks. Each
+message is two lines: time, ▲/▼, `FROM → TO` and the channel badge, then the
+text on a full-width line that wraps (long unbroken words too). The header
+row is hidden; the cells keep their colours and the callsigns stay tappable.
+Above 700 px nothing changes.
+
+Measured in Chromium at 375 × 812 with five messages (one bulletin, one
+80-character unbroken word): no horizontal overflow (`scrollWidth` 375), the
+text runs from 12 to 363 px, a one-line message takes 53 px and a two-line
+one 71 px. Light and dark themes both checked. At 1024 px the table is the
+table it was (`table-row`, header shown). Not yet seen on the operator's
+iPhone.
+
+**`check_msg_phone`** fails on v3.3.27 with 9 problems: no cell roles, header
+shown, row still a table row, text not on its own line.
