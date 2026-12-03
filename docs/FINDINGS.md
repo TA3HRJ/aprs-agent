@@ -9355,3 +9355,9 @@ of the backup, and the copy was deleted afterwards. Count after: 226,922 +
 **`check_registry_prune`** (items 5-6) fails on v3.3.30 with 4 problems: no
 `count_ever`, and the counters, the stats push and the Registry cell do not
 use it.
+
+**Same day, outside this repository:** aprsagent.com's data section (EN, TR
+and the baked English) and privacy.html (both languages, "last updated" 3
+December 2026) said the same "no time limit". They now state the 30 days
+and the callsign kept for the count. The landing site's counter reads
+`/api/counters` `stations` and shows 459,484 again.
