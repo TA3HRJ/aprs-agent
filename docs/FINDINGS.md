@@ -9788,3 +9788,6 @@ fallback costs one full build, 2-3 s of one core in the background.
 **`check_slim_live`** item 10: a station named `HB9TST A`, changed while the
 audit runs, must count no difference. It fails on v3.3.36.
 
+
+**Live, v3.3.37:** deployed 16:50. The first audit, 17:03:45: `0 differences
+in 227318 rows`. No fallback to a full build up to 17:08.
