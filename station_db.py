@@ -1535,6 +1535,7 @@ class StationDB:
         self.slim_errors = 0
         self.slim_last_error = ""
         self.slim_resorts = 0
+        self.slim_last_resort = ""
         self.slim_renumbers = 0
         # ── RF propagation link engine (phase 1) ──
         # Per-gate running stats of realised RF link distances (km):
@@ -2798,6 +2799,10 @@ class StationDB:
             for cs in reversed(order):
                 if cs not in moving:
                     if moved[0][2]["last_seen"] < order[cs]["last_seen"]:
+                        # Named, so the journal shows which rows it was
+                        self.slim_last_resort = "%s %d after %s %d" % (
+                            moved[0][1], moved[0][2]["last_seen"],
+                            cs, order[cs]["last_seen"])
                         raise _SlimResort()
                     break
             for _, cs, row, old in moved:
@@ -2857,12 +2862,15 @@ class StationDB:
         order = self._slim_order or {}
         seqof = self._slim_seq
         byseq = self._slim_byseq
-        bad = [cs for cs, row in want.items() if order.get(cs) != row]
-        bad += [cs for cs in order if cs not in want]
+        # (callsign, what): object and item names hold spaces ("HB9QAA A"),
+        # so the callsign is never parsed back out of a joined string; doing
+        # so missed the skip below for them (F-2026-12-03-10).
+        bad = [(cs, "") for cs, row in want.items() if order.get(cs) != row]
+        bad += [(cs, "") for cs in order if cs not in want]
         prev = None
         for row in order.values():                   # oldest first
             if prev is not None and row["last_seen"] < prev:
-                bad.append(row["callsign"] + " (order)")
+                bad.append((row["callsign"], "order"))
                 break
             prev = row["last_seen"]
         last = -1
@@ -2870,12 +2878,12 @@ class StationDB:
             s = seqof.get(cs)
             if (s is None or s <= last or s >= len(byseq)
                     or byseq[s] is not row):
-                bad.append(cs + " (number)")
+                bad.append((cs, "number"))
                 break
             last = s
         if (len(seqof) != len(order)
                 or len(byseq) - byseq.count(None) != len(order)):
-            bad.append("(number count)")
+            bad.append(("", "number count"))
         held = 0
         for k, c in self._slim_cells.items():
             held += len(c)
@@ -2884,17 +2892,17 @@ class StationDB:
                 row = order.get(cs)
                 if (row is None or seqof.get(cs) != s or s <= last
                         or _row_cell(row) != k):
-                    bad.append(cs + " (cell)")
+                    bad.append((cs, "cell"))
                 last = s
         if held != sum(1 for row in order.values()
                        if _row_cell(row) is not None):
-            bad.append("(cell count)")
+            bad.append(("", "cell count"))
         real = []
-        for cs in bad:
-            r = self._stations.get(cs.split(" ")[0])
+        for cs, what in bad:
+            r = self._stations.get(cs)
             if r is not None and r.slim_dirty:
                 continue                             # changed meanwhile
-            real.append(cs)
+            real.append(cs + (" (%s)" % what if what else ""))
         self.slim_audit_last = (now, len(real), len(want), real[:3])
         if real:
             self._slim_full(now)

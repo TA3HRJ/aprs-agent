@@ -288,7 +288,8 @@ def _slim_report(db: "StationDB") -> None:
              f"incremental refresh failed, rebuilt in full: "
              f"{db.slim_last_error}"),
             ("resorts", db.slim_resorts,
-             "a row went out of order (clock went back), rebuilt in full")):
+             f"a row came in older than the newest kept one, rebuilt in "
+             f"full: {getattr(db, 'slim_last_resort', '')}")):
         if n and n != _slim_said.get(key) and (
                 n == 1 or str(n).strip("0") == "1"):
             _slim_said[key] = n

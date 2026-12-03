@@ -9762,3 +9762,29 @@ at the first row out of order, so the count is a lower bound.
 the full build has started; after the next refresh the rows must be newest
 first. It fails on v3.3.35.
 
+## F-2026-12-03-10 — the audit counted object names with a space as differences
+
+**Source:** the first audit of v3.3.36, 16:37:53: `[stations] audit: 4
+differences in 227280 rows, rebuilt in full: STN193 A, STN211 B, STN197 B`.
+At 16:38:45 a refresh also fell back to a full build: `a row went out of
+order (clock went back)`. The clock had not gone back.
+
+**Cause (the audit):** the audit wrote its findings as `callsign (what)`
+strings. It then took the callsign back with `split(" ")[0]` to skip
+stations changed while it ran. Object and item names hold spaces
+(`STN193 A`), so it looked up `STN193`, found nothing, and counted the
+station. Three of the four named were such objects; the fourth is not shown
+in the line.
+
+**Fix, v3.3.37:** the audit keeps `(callsign, what)` pairs and joins them
+only for the journal.
+
+**The fallback at 16:38:45 is not explained.** Packets are parsed inside
+`ingest`, on one thread, with `int(time.time())`, so their times rise in
+ingest order. Since v3.3.37 the journal line names both rows: the one that
+came in older and the newest kept one (`slim_last_resort`). Each such
+fallback costs one full build, 2-3 s of one core in the background.
+
+**`check_slim_live`** item 10: a station named `HB9TST A`, changed while the
+audit runs, must count no difference. It fails on v3.3.36.
+

@@ -27,14 +27,17 @@ What must hold (no network):
   6. packets, prunes, refreshes and map reads on separate threads at once
      raise nothing, every row a box read returns lies in the box, and the
      rows end up equal to a full build
-  9. a packet that lands during a full build, after the order is read and
-     before its station's row is built, does not leave that row out of
-     order (live 2026-12-03, F-2026-12-03-09)
-  8. renumbering the rows (the holes moved rows leave behind) keeps all of
-     the above; items 2 and 6 renumber often
   7. every assignment to a field the map row carries is in a function that
      queues the station (or only runs from one), so no change is missed
      silently; the audit's findings reach the journal
+  8. renumbering the rows (the holes moved rows leave behind) keeps all of
+     the above; items 2 and 6 renumber often
+  9. a packet that lands during a full build, after the order is read and
+     before its station's row is built, does not leave that row out of
+     order (live 2026-12-03, F-2026-12-03-09)
+  10. a station whose name holds a space (objects, "HB9QAA A") changed
+     while the safety net runs is skipped like any other, not counted as
+     a difference (live 2026-12-03, F-2026-12-03-10)
 
 Usage:  python tools/check_slim_live.py
 Exit code 1 on failure.
@@ -302,6 +305,22 @@ def run(p: list, rng: random.Random, clock: Clock) -> None:
     refresh(db)
     p += [f"9: a packet during a full build: {b}"
           for b in compare(db, clock.t)]
+
+    # 10 --------------------------------------------------------------
+    obj = station_db.StationRecord("HB9TST A")
+    obj.lat, obj.lon, obj.packet_count = 46.5, 7.5, 1
+    obj.last_seen = int(clock.t)
+    db._stations[obj.callsign] = obj
+    db.slim_mark(obj)
+    clock.t += 1
+    refresh(db)
+    obj.ai_org = "Changed meanwhile"            # as the other thread does
+    db.slim_mark(obj)
+    n = db._slim_audit(clock.t)
+    if n:
+        p.append(f"10: a change during the safety net counted as {n} "
+                 f"difference(s): {db.slim_audit_last[3]}")
+    refresh(db)
 
     # 3 ---------------------------------------------------------------
     r = next(r for r in db._stations.values() if r.lat is not None)
