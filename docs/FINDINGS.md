@@ -9443,3 +9443,53 @@ three map requests every 2 s, 297 answers.
 - What remains is the Europe clusters view. With a 24 h cut, the cells
   visit about as many rows as the old walk did. Its tail comes from the
   rebuild competing with it for the GIL, not from the filter.
+
+**v3.3.33, same day: no map request slower than v3.3.31.** The operator
+judged v3.3.32's trade too heavy, because speeding up Turkey slowed the
+others.
+
+Fix:
+- `_bbox_rows()` now returns `None` where the walk is cheaper, and the
+  caller then runs v3.3.31's walk line for line. That covers a box with
+  more cells than the grid, and a box with a time cut whose cells hold
+  over 20% of all stations (`_GRID_CUT_SHARE`).
+- With a cut the walk reads only the recent rows, so the cells win only
+  for a small share. Measured breakeven: cells faster for the USA (21%),
+  slower for Europe (29%).
+- The walk path's only addition is that decision: 0.41 ms for the Europe
+  box, nothing for the world.
+
+Server, live copy, 21 alternated runs each, every answer identical to
+v3.3.31:
+
+| box | `bbox` | clusters 24 h | clusters 1 h |
+|---|---|---|---|
+| Turkey (2%) | 103 → 2.6 ms | 41 → 3.6 ms | 30 → 2.1 ms |
+| Germany (10%) | 97 → 11 ms | 47 → 25 ms | 33 → 19 ms |
+| Europe (29%) | 113 → 28 ms | walk, 67 vs 68-70 ms | walk |
+| USA (21%) | 110 → 23 ms | walk | walk |
+| Japan (1%) | 105 → 2.2 ms | 43 → 5.0 ms | 29 → 3.1 ms |
+| world (85%) | walk | walk, 96 vs 96 ms | walk |
+
+**The rebuild's +20% stays; the operator accepted it.** It runs in the
+background, so no request waits for it. The map data refreshes about 1 s
+later (the window is four rebuilds long).
+
+Four attempts to absorb it, all measured on the server against v3.3.31's
+~1.2-1.3 s, all with identical rows. None should be tried again:
+
+| attempt | rebuild time | note |
+|---|---|---|
+| dict comprehension over `attrgetter` | ~1.65 s | |
+| memo of each station's values, row reused when unchanged | ~1.35-1.43 s | 60 MB more memory; rebuilding the memo dict each time took 3.2 s, from GC |
+| a pointer to the previous row only, compared through `map(row.get, ...)` | ~1.6 s | |
+| empty values filtered at C level (`compress`, `map(is_not)`, `map(ne)`) | ~2.0 s | the iterator objects per row cost more |
+
+On this server CPython spends 1-4 µs per station on any per-row work, so
+checking whether a row changed costs about as much as building it.
+Removing the full rebuild would mean updating the rows as packets arrive
+instead of every few seconds: a redesign, not measured.
+
+**`check_slim_index`** item 2 now probes clusters with a four-cell box; a
+Turkey box holds 40% of its synthetic registry, where the walk is the
+right choice. It fails on v3.3.31 for the `bbox` and for the clusters.

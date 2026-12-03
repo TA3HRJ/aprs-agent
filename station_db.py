@@ -2450,15 +2450,25 @@ class StationDB:
         self._slim_state = st
         return st
 
+    # Below this share of all stations in the box's cells, a request with
+    # a time cut reads the cells; above it, the walk. With a
+    # cut the walk stops at the first row older than it, so it reads only
+    # the recent rows, of every area; the cells read the recent rows of the
+    # box, then sort. Measured on the server 2026-12-03: the cells were
+    # faster for the USA (21%), slower for Europe (29%) (F-2026-12-03-05).
+    _GRID_CUT_SHARE = 0.2
+
     @staticmethod
     def _bbox_rows(
         rows: list, grid: dict,
         bbox: "tuple[float, float, float, float]",
         cut: Optional[float] = None,
-    ) -> list[dict[str, Any]]:
+    ) -> "Optional[list[dict[str, Any]]]":
         """The rows of the stations inside bbox (and heard at or after
         `cut`, if given), in row order: the same rows in the same order a
         walk of every row gives, from only the grid cells the box touches.
+        None when the walk is the cheaper way to the same answer: the
+        caller then walks, exactly as every request did before.
 
         Before this, a bbox read all ~227k rows on every request, 1-2.4 s on
         the server beside a rebuild (F-2026-12-03-05)."""
@@ -2474,27 +2484,16 @@ class StationDB:
             return []
         if (lat1 - lat0 + 1) * (lon1 - lon0 + 1) > len(grid):
             # A box with more cells than the grid holds is most of the
-            # world: the walk every request made before is cheaper than
-            # gathering and sorting nearly all of the rows. It stays as it
-            # was, row for row: through positions it cost 20-35 ms more.
-            if cut is None:
-                return [r for r in rows
-                        if r.get("lat") is not None
-                        and r.get("lon") is not None
-                        and s <= r["lat"] <= n and w <= r["lon"] <= e]
-            found = []
-            for r in rows:
-                if (r.get("last_seen") or 0) < cut:
-                    break
-                lat, lon = r.get("lat"), r.get("lon")
-                if (lat is not None and lon is not None
-                        and s <= lat <= n and w <= lon <= e):
-                    found.append(r)
-            return found
-        out: list[int] = []
+            # world: gathering and sorting nearly every row costs more.
+            return None
         cells = [(y, x, grid.get(_cell_key(y, x)))
                  for y in range(lat0, lat1 + 1)
                  for x in range(lon0, lon1 + 1)]
+        if cut is not None:
+            held = sum(len(c) for _, _, c in cells if c)
+            if held > len(rows) * StationDB._GRID_CUT_SHARE:
+                return None
+        out: list[int] = []
         for cy, cx, lst in cells:
             if not lst:
                 continue
@@ -2604,7 +2603,15 @@ class StationDB:
             # A station with no position has no "lat" key at all (v3.2.29
             # dropped empty values) and is simply not in the grid; reading
             # it with [] once answered every bbox request with 500 for a day.
-            rows = self._bbox_rows(*self._slim_snapshot(), bbox)
+            rows, grid = self._slim_snapshot()
+            found = self._bbox_rows(rows, grid, bbox)
+            if found is None:
+                s, w, n, e = bbox
+                found = [r for r in rows
+                         if r.get("lat") is not None
+                         and r.get("lon") is not None
+                         and s <= r["lat"] <= n and w <= r["lon"] <= e]
+            rows = found
             total = len(rows)
             if limit > 0:
                 rows = rows[:limit]
@@ -2635,10 +2642,20 @@ class StationDB:
         cell = max(float(cell_deg), 1e-4)
         buckets: dict = {}
         total = 0
-        # The stations of the box heard since `cut`, newest first, from the
-        # grid cells the box touches (F-2026-12-03-05).
-        for r in self._bbox_rows(*self._slim_snapshot(), bbox, cut):
-            lat, lon = r["lat"], r["lon"]
+        # The stations of the box heard since `cut`, newest first: from the
+        # grid cells the box touches, or, where that is not cheaper, the
+        # walk of every row as before (F-2026-12-03-05). The tests below
+        # are the walk's; the cells' rows pass them all.
+        rows, grid = self._slim_snapshot()
+        found = self._bbox_rows(rows, grid, bbox, cut)
+        s, w, n, e = bbox
+        for r in (rows if found is None else found):
+            if (r.get("last_seen") or 0) < cut:
+                break
+            lat, lon = r.get("lat"), r.get("lon")
+            if (lat is None or lon is None
+                    or not (s <= lat <= n and w <= lon <= e)):
+                continue
             total += 1
             k = (math.floor(lat / cell), math.floor(lon / cell))
             b = buckets.get(k)

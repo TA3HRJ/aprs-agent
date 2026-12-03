@@ -14,8 +14,12 @@ What must hold (no network):
      random registries and boxes: edges at whole degrees, the poles and the
      antimeridian, a box with west > east, a box the size of the world,
      NaN and infinite bounds, stations without a position
-  2. a small box does not iterate the rows at all: it reaches them through
-     the grid index built with them
+  2. a box holding a small share of the stations does not iterate the rows
+     at all: it reaches them through the grid index built with them. (A
+     box over most of the world, or a box with a time cut over 20% of the
+     stations, walks the rows as before: there the walk is cheaper,
+     StationDB._GRID_CUT_SHARE. Item 1 checks both ways give the same
+     answer.)
 
 Usage:  python tools/check_slim_index.py
 Exit code 1 on failure.
@@ -168,10 +172,16 @@ def main() -> int:
         got, total = db.get_slim(3000, (36, 26, 42, 45))
         if total == 0:
             p.append("2: the Turkey box found nothing")
-        db.slim_clusters((36, 26, 42, 45), 1.0, 86400)
     except RuntimeError:
         p.append("2: a Turkey-sized box walks every row; it should go "
                  "through a grid index")
+    try:
+        got, total = db.slim_clusters((39, 32, 41, 34), 0.25, 86400)
+        if total == 0:
+            p.append("2: the clusters of a four-cell box found nothing")
+    except RuntimeError:
+        p.append("2: the clusters of a four-cell box walk every row; they "
+                 "should go through a grid index")
 
     for x in p:
         print("  FAIL", x)
