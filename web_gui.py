@@ -3102,6 +3102,10 @@ class AgentManager:
             "unique": self._unique_count,
             "unique_calls": self._unique_calls,
             "registry": self._station_db.count(),
+            # Every station ever tracked, pruned ones included: the number
+            # the bar showed as "Registry" before stations unheard for 30
+            # days started leaving it (F-2026-12-03-04).
+            "stations_ever": self._station_db.count_ever(),
             "received": self._ai_rx,
             "sent": self._ai_tx,
             "errors": self._err_count,
@@ -3306,8 +3310,10 @@ async def public_llms(request: web.Request) -> web.Response:
         "> and RF propagation openings between stations and igates.",
         "",
         "- Everything shown is what amateur radio stations already broadcast",
-        "  publicly on APRS. Station records are kept with no time limit;",
-        "  messages and silence, propagation and hazard history for 14 days.",
+        "  publicly on APRS. Station records are kept until 30 days after a",
+        "  station was last heard, then only its callsign, for the count of",
+        "  stations ever tracked; messages and silence, propagation and hazard",
+        "  history for 14 days.",
         "- Software: APRS-Agent, open source (MIT):"
         " https://github.com/TA3HRJ/aprs-agent",
         f"- Atom feed of silence alerts and quake rings: {_public_base(request, cfg)}"
@@ -4230,11 +4236,16 @@ async def counters(request: web.Request) -> web.Response:
     # while looking like a description of the network. That is the same fault
     # the map's cluster badges had. The run counters are still here, named
     # for what they are, for anyone who wants them.
+    #
+    # Since v3.3.30 the registry drops stations unheard for 30 days, so
+    # "stations" is every station ever tracked (what the registry held until
+    # then) and "registry" is the stations on record now (F-2026-12-03-04).
     db = getattr(mgr, "_station_db", None)
     registry = db.count() if db is not None else None
     return web.json_response({
         "running":       s["running"],
-        "stations":      registry,
+        "stations":      db.count_ever() if db is not None else None,
+        "registry":      registry,
         "packets":       s["packets"],
         "heard_this_run": s["unique"],
         "calls_this_run": s["unique_calls"],

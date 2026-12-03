@@ -9315,3 +9315,43 @@ start). Probe 08:53-08:58, three map requests every 2 s: 11 of 312 answers
 over 1 s, the longest 1.4 s, all but one the Turkey `bbox` form (v3.3.29: 33
 of 471, longest 2.4 s). What remains is the `bbox` filter reading every row
 while a rebuild runs beside it; a spatial index would remove it.
+
+## F-2026-12-03-04 — the prune halved the station count on the stats bar and aprsagent.com
+
+**Source:** the operator, the same day as F-2026-12-03-03: could the stats
+keep showing every station tracked over the agent's lifetime?
+
+The stats bar's Registry cell, the phone's "Heard / Registry" and
+`/api/counters` `stations` (the number on aprsagent.com) all showed
+`StationDB.count()`, the registry's size. Until v3.3.30 that was every
+station ever tracked. After the first prune it was 226,890 instead of
+459,423.
+
+The data note also still said station records are kept "with no time
+limit", on the map's About box (EN and TR) and in `llms.txt`. That had been
+untrue since v3.3.30.
+
+**Fix, v3.3.31:**
+
+- the prune keeps the callsign alone in a `stations_gone` table
+- `StationDB.count_ever()` is the registry plus the pruned callsigns that
+  have not come back. A returning station is counted twice only until the
+  next hourly prune recounts.
+- the Registry cell (and the phone's combined cell) and `/api/counters`
+  `stations` show that count. `/api/counters` `registry` and the stats
+  push's `registry` remain the registry.
+- the data note and `llms.txt` say: kept until 30 days after last heard,
+  then only the callsign, for the count. `check_privacy_note` now requires
+  the 30 days (`REGISTRY_MAX_AGE_S`) and refuses "no time limit"; it fails
+  on v3.3.30 in both languages.
+
+**Backfill on the server, before the deploy:** the 232,536 stations pruned
+at 08:48 were gone from the database. Their callsigns were taken from the
+04:17 backup: every callsign in it that is not in the live table, 232,529
+(7 had come back since). The script ran as `aprs` against a temporary copy
+of the backup, and the copy was deleted afterwards. Count after: 226,922 +
+232,529 = 459,451.
+
+**`check_registry_prune`** (items 5-6) fails on v3.3.30 with 4 problems: no
+`count_ever`, and the counters, the stats push and the Registry cell do not
+use it.

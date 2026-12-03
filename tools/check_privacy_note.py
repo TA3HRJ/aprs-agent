@@ -20,7 +20,9 @@ What must hold:
      difference should be a decision (admin controls, public read-only),
      not an accident of where a block was pasted
   4. the note states the retention the code enforces (14 days, matching
-     station_db._HISTORY_RETENTION_S) and that station records have no limit
+     station_db._HISTORY_RETENTION_S) and how long station records stay:
+     2026-12-03, no limit until then; since v3.3.30 30 days after a station
+     was last heard (StationDB.REGISTRY_MAX_AGE_S, F-2026-12-03-04)
 
 The About box already names the developers with their addresses; that is
 authorship, not the data contact, and is left alone.
@@ -78,8 +80,11 @@ def main() -> int:
         txt = blk.group(1)
         if str(days) not in txt:
             fails.append("%s: note does not state the %d-day retention" % (lang, days))
-        if not re.search(r"time limit|süre sınırı", txt):
-            fails.append("%s: note does not say station records have no limit" % lang)
+        keep = StationDB.REGISTRY_MAX_AGE_S // 86400
+        says_keep = re.search(r"\b%d (days|gün)" % keep, txt)
+        if re.search(r"no time limit|süre sınırı olmadan", txt) or not says_keep:
+            fails.append("%s: note does not say station records are kept "
+                         "%d days after last heard" % (lang, keep))
         if "NOLOOKUP" not in txt:
             fails.append("%s: note does not mention NOLOOKUP" % lang)
     for f in fails:

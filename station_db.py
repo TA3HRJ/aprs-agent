@@ -1461,6 +1461,8 @@ class StationDB:
         # station silence is judged over are dropped.
         self.started_ts: float = time.time()
         self.stored_newest_seen: float = 0.0
+        # Pruned callsigns that have not come back (count_ever)
+        self.gone_count: int = 0
         self._breaks: deque = deque(maxlen=200)
         # (stations unheard across a break and not yet judged, newest break
         # end) from the last silence_cells() walk.
@@ -2804,6 +2806,13 @@ class StationDB:
         if path and Path(path).exists():
             con = _connect(path)
             try:
+                # The callsign alone stays behind, so the station count can
+                # still cover every station ever tracked (count_ever).
+                con.execute(self._GONE_DDL)
+                con.execute(
+                    "INSERT OR IGNORE INTO stations_gone(callsign) "
+                    "SELECT callsign FROM stations WHERE last_seen < ? "
+                    "AND packet_count > 0", (cut,))
                 # A row older than the cut whose record was heard again
                 # within the last minute is deleted here and written back
                 # by the next flush: the record is still marked unsaved.
@@ -2811,11 +2820,34 @@ class StationDB:
                     "DELETE FROM stations WHERE last_seen < ? "
                     "AND packet_count > 0", (cut,)).rowcount
                 con.commit()
+                self.gone_count = self._count_gone(con)
             except sqlite3.Error:
                 rows = 0
             finally:
                 con.close()
         return gone, rows
+
+    # Callsigns pruned from the registry (F-2026-12-03-04). Only the callsign:
+    # it is what keeps a returning station from being counted twice.
+    _GONE_DDL = ("CREATE TABLE IF NOT EXISTS stations_gone "
+                 "(callsign TEXT PRIMARY KEY)")
+
+    @staticmethod
+    def _count_gone(con: "sqlite3.Connection") -> int:
+        """Pruned callsigns not back in the stations table."""
+        try:
+            return con.execute(
+                "SELECT count(*) FROM stations_gone g WHERE NOT EXISTS "
+                "(SELECT 1 FROM stations s WHERE s.callsign = g.callsign)"
+            ).fetchone()[0]
+        except sqlite3.Error:
+            return 0
+
+    def count_ever(self) -> int:
+        """Every station ever tracked: the registry plus the callsigns pruned
+        from it that have not come back. A station that returns is counted
+        twice until the next hourly prune recounts, at most an hour's worth."""
+        return len(self._stations) + self.gone_count
 
     def load_sqlite(self, path: str) -> int:
         """Load persisted records (skips callsigns already in memory)."""
@@ -2915,6 +2947,7 @@ class StationDB:
             # Read by the caller, which does the logging. This module has no
             # print statements and this count is not a reason to start.
             self.load_dropped_positions = dropped
+            self.gone_count = self._count_gone(con)
             self._load_recent_hazards(con)
             if voided:
                 # Merged, not replaced: rows are rewritten only when their

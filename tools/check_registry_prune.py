@@ -17,6 +17,11 @@ What must hold (no network):
   3. the persist loop runs it (two minutes after start, then hourly)
   4. ingest() and search() read the registry with one lookup, so a station
      pruned from another thread between "in" and [] cannot raise KeyError
+  5. the count of stations ever tracked survives the prune, a restart, and
+     a pruned station coming back, without counting it twice
+     (StationDB.count_ever, F-2026-12-03-04)
+  6. /api/counters "stations", the stats push and the stats bar's Registry
+     cell show that count
 
 Usage:  python tools/check_registry_prune.py
 Exit code 1 on failure.
@@ -80,6 +85,27 @@ def main() -> int:
                 p.append(f"1: prune_unheard() returned {(gone, n)}, "
                          "not (2, 2)")
 
+            # 5 -------------------------------------------------------
+            ever = getattr(db, "count_ever", None)
+            if ever is None:
+                p.append("5: StationDB has no count_ever(); the station "
+                         "count halves with the prune")
+            else:
+                if ever() != 5:
+                    p.append(f"5: count_ever() is {ever()} after the prune, "
+                             "not the 5 ever tracked")
+                rec(db, "OLD-1", now)             # it comes back
+                db.save_sqlite(path, True)
+                db.prune_unheard(path)
+                if ever() != 5:
+                    p.append(f"5: a returning station is counted twice: "
+                             f"count_ever() is {ever()}, not 5")
+                again = StationDB()
+                again.load_sqlite(path)
+                if again.count_ever() != 5:
+                    p.append(f"5: after a restart count_ever() is "
+                             f"{again.count_ever()}, not 5")
+
             # 2 -------------------------------------------------------
             path = str(Path(td) / "b.db")
             db = StationDB()
@@ -106,6 +132,19 @@ def main() -> int:
         if re.search(r"self\._stations\[\s*\w+\s*\](?!\s*=[^=])", src):
             p.append(f"4: StationDB.{name} reads the registry with [] after "
                      "an 'in' test")
+
+    # 6 ---------------------------------------------------------------
+    if "count_ever()" not in inspect.getsource(web_gui.counters):
+        p.append("6: /api/counters 'stations' is not the count ever tracked")
+    if '"stations_ever"' not in inspect.getsource(web_gui.AgentManager):
+        p.append("6: the stats push carries no stations_ever")
+    page = (Path(__file__).resolve().parent.parent / "static" /
+            "index.html").read_text(encoding="utf-8")
+    m = re.search(r"const _reg=([^;]*);", page)
+    if not m or "stations_ever" not in m.group(1) or \
+            "$('xRG').textContent=_reg" not in page:
+        p.append("6: the stats bar's Registry cell does not show "
+                 "stations_ever")
 
     for x in p:
         print("  FAIL", x)
