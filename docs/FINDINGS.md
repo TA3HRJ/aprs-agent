@@ -9260,3 +9260,15 @@ both handlers await `_slim_all()` themselves, and `get_slim()` and
 
 The registry still only grows (AUDIT-2026-11-18 §3.2): the rebuild's cost
 grows with it, now behind the request instead of in front of it.
+
+**Measured after deploy, 2026-12-03 07:39-07:47:** `/api/stations` 157
+answers, none over 1 s (longest before: 17.8 s). The `bbox` form and
+`/api/clusters`, probed beside it and not measured before, took 1.0-2.4 s on
+33 of 314 answers: they read all rows while a rebuild runs next to them.
+That is what remains; a spatial index or a smaller registry would remove it.
+
+**Measured after deploy, 2026-12-03 07:39-07:47:** `/api/stations` 157
+answers, none over 1 s (longest before: 17.8 s). The `bbox` form and
+`/api/clusters`, probed beside it and not measured before, took 1.0-2.4 s on
+33 of 314 answers: they read all rows while a rebuild runs next to them.
+That is what remains; a spatial index or a smaller registry would remove it.
