@@ -9219,3 +9219,6 @@ iPhone.
 
 **`check_msg_phone`** fails on v3.3.27 with 9 problems: no cell roles, header
 shown, row still a table row, text not on its own line.
+
+**Seen, 2026-12-03:** the operator checked v3.3.28 on the iPhone; it reads
+well. The "not yet seen" above is answered.
