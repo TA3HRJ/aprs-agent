@@ -5662,6 +5662,17 @@ async def _persist_loop(mgr: "AgentManager") -> None:
                 tick % 60 == 0)
         except Exception as e:
             print(f"[station-db] SQLite save failed: {e}", file=sys.__stderr__)
+        # Two minutes after start, then hourly: stations not heard for 30
+        # days leave the registry and the database (F-2026-12-03-03).
+        if tick % 60 == 2:
+            try:
+                gone, rows = await asyncio.get_event_loop().run_in_executor(
+                    None, mgr._station_db.prune_unheard, mgr._sta_db_path)
+                if gone or rows:
+                    print(f"[station-db] pruned {gone} stations ({rows} rows) "
+                          f"not heard for 30 days", file=sys.__stderr__)
+            except Exception as e:
+                print(f"[station-db] prune failed: {e}", file=sys.__stderr__)
         if mgr.running:
             # Checkpoint the lifelong counter so a crash costs at most a minute
             await asyncio.get_event_loop().run_in_executor(None, mgr._save_uptime)

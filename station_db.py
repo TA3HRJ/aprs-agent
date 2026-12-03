@@ -1581,11 +1581,12 @@ class StationDB:
         prev = ((_old.lat, _old.lon, _old.last_seen)
                 if _old is not None and _old.lat is not None else None)
 
-        if callsign not in self._stations:
+        # One lookup, not "in" then []: prune_unheard() can remove the key
+        # from another thread between the two (F-2026-12-03-03).
+        rec = self._stations.get(callsign)
+        if rec is None:
             rec = StationRecord(callsign)
             self._stations[callsign] = rec
-        else:
-            rec = self._stations[callsign]
 
         rec.update_from_parsed(parsed)
         # Matched once its own symbol is known: the match depends on it
@@ -2585,8 +2586,9 @@ class StationDB:
             if prefix:
                 keys = [k for k in keys if k.startswith(prefix)]
             calls = [k for k in keys if pat.fullmatch(k)]
-        hits = [self._stations[c] for c in calls
-                if c in self._stations and c.split("-")[0] not in exclude_base]
+        hits = [r for r in (self._stations.get(c) for c in calls
+                            if c.split("-")[0] not in exclude_base)
+                if r is not None]
         hits.sort(key=lambda r: r.last_seen or 0, reverse=True)
         out = []
         for r in hits[:max(0, limit)]:
@@ -2770,6 +2772,50 @@ class StationDB:
             return len(rows)
         finally:
             con.close()
+
+    # A station not heard for this long leaves the registry and the database
+    # (operator's decision, 2026-12-03, F-2026-12-03-03). The registry had
+    # only grown: 459,288 stations, 51% of them last heard over 30 days
+    # before. Silence judgement looks back 24 h, so it never used them.
+    REGISTRY_MAX_AGE_S = 30 * 86400
+
+    def prune_unheard(self, path: Optional[str] = None,
+                      max_age_s: float = REGISTRY_MAX_AGE_S,
+                      ) -> tuple[int, int]:
+        """Drop stations not heard for max_age_s, from memory and from the
+        database at `path`. Returns (records, rows) removed.
+
+        The age is measured from the newest packet heard, not the clock: a
+        server that was down for a month must not wake to an empty registry.
+        Records with no packet (repeater-database only) are never dropped.
+        Runs in an executor thread while packets keep arriving, so each
+        record is looked up again before it goes."""
+        ref = max(self.last_ingest_ts or 0.0, self.stored_newest_seen or 0.0)
+        if not ref:
+            return 0, 0
+        cut = ref - max_age_s
+        gone = 0
+        for cs, r in list(self._stations.items()):
+            if r.packet_count and (r.last_seen or 0) < cut:
+                if self._stations.get(cs) is r and (r.last_seen or 0) < cut:
+                    self._stations.pop(cs, None)
+                    gone += 1
+        rows = 0
+        if path and Path(path).exists():
+            con = _connect(path)
+            try:
+                # A row older than the cut whose record was heard again
+                # within the last minute is deleted here and written back
+                # by the next flush: the record is still marked unsaved.
+                rows = con.execute(
+                    "DELETE FROM stations WHERE last_seen < ? "
+                    "AND packet_count > 0", (cut,)).rowcount
+                con.commit()
+            except sqlite3.Error:
+                rows = 0
+            finally:
+                con.close()
+        return gone, rows
 
     def load_sqlite(self, path: str) -> int:
         """Load persisted records (skips callsigns already in memory)."""

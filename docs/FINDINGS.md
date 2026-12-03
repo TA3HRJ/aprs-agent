@@ -9272,3 +9272,38 @@ answers, none over 1 s (longest before: 17.8 s). The `bbox` form and
 `/api/clusters`, probed beside it and not measured before, took 1.0-2.4 s on
 33 of 314 answers: they read all rows while a rebuild runs next to them.
 That is what remains; a spatial index or a smaller registry would remove it.
+
+## F-2026-12-03-03 — the registry only grew; stations unheard for 30 days now leave it
+
+**Source:** AUDIT-2026-11-18 §3.2 and AUDIT-2026-12-03 §3.1; the operator
+chose 30 days on 2026-12-03.
+
+On the 2026-12-02 database (456,109 stations, the oldest first heard
+2026-07-16): 230,572 (51%) last heard more than 30 days before the newest
+packet, 166,419 more than 60, 97,848 more than 90. None had a packet count
+of zero. Silence judgement looks back 24 h, so it never used them. They were
+walked on every start, every map rebuild and every hourly full flush.
+
+**Fix, v3.3.30:** `StationDB.prune_unheard()` drops, from memory and from the
+database, every station whose last packet is more than 30 days older than
+the newest packet heard. The age is counted from the newest packet, not the
+clock, so a server down for a month does not wake to an empty registry.
+Records with no packet (repeater database only) stay. The persist loop runs
+it two minutes after start and then hourly.
+
+Measured on a copy of that database, on the desktop: the prune took 4.4 s
+and left 225,537 stations. The map's rebuild went from 2.37 s to 0.81 s, and
+the next start's load from 13.5 s to 6.7 s.
+
+What changes for a person: the AI gateway and the station page know nothing
+of a station last heard more than 30 days ago; it comes back with its next
+packet, without its old AI note. The database file does not shrink: SQLite
+reuses the freed pages as the registry grows again.
+
+`ingest()` and `search()` read the registry with `in` and then `[]`. A
+station pruned from the executor thread between the two would have raised
+`KeyError` in the ingest path. Both now do a single `.get()`.
+
+**`check_registry_prune`** fails on v3.3.29 with 4 problems: no
+`prune_unheard`, the persist loop never prunes, and `ingest`/`search` read
+with `[]` after an `in` test.
