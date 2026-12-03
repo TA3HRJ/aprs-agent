@@ -260,6 +260,38 @@ def _get_slim_lock() -> "asyncio.Lock":
     return _slim_lock
 
 
+_slim_refresh: "asyncio.Task | None" = None
+
+
+async def _slim_rebuild(db: "StationDB") -> None:
+    async with _get_slim_lock():
+        await asyncio.get_event_loop().run_in_executor(None, db._slim_all)
+
+
+async def _slim_ready(db: "StationDB") -> None:
+    """Make sure the map's station rows exist, without making anyone wait
+    for a fresh copy of them.
+
+    Only the very first request waits. After that, stale rows start one
+    rebuild in the background and the request is answered from the rows
+    already there, a few seconds old. Waiting for the rebuild instead held
+    every map request for 7-18 s about once a minute on a 459k-station
+    registry (F-2026-12-03-02)."""
+    global _slim_refresh
+    if db._slim_cache is None:
+        await _slim_rebuild(db)
+        return
+    if db.slim_stale() and (_slim_refresh is None or _slim_refresh.done()):
+        _slim_refresh = asyncio.create_task(_slim_rebuild(db))
+        _slim_refresh.add_done_callback(_slim_refresh_done)
+
+
+def _slim_refresh_done(task: "asyncio.Task") -> None:
+    if not task.cancelled() and task.exception() is not None:
+        print(f"[stations] background rebuild failed: {task.exception()!r}",
+              file=sys.__stderr__)
+
+
 # One lock per event loop, because this module runs two: the aiohttp app's and
 # the agent thread's. An asyncio.Lock binds to the first loop that uses it and
 # raises RuntimeError for a caller on any other. Measured live 2026-09-07:
@@ -4450,18 +4482,19 @@ async def get_stations(request: web.Request) -> web.Response:
     db = mgr._station_db
     # Rebuilding the slim list walks the whole registry, which on a
     # worldwide feed is seconds of pure CPU — never on the event loop, or
-    # every other request (and the WebSocket log) stalls behind it. The lock
-    # keeps concurrent pollers from each starting their own rebuild: the
-    # first does the work, the rest wait and then find the fresh cache.
-    async with _get_slim_lock():
-        await asyncio.get_event_loop().run_in_executor(None, db._slim_all)
-    # Identical bbox/limit within the same ~2s cache window produce
+    # every other request (and the WebSocket log) stalls behind it, and
+    # never in front of a request that already has rows to answer from
+    # (_slim_ready).
+    await _slim_ready(db)
+    # Identical bbox/limit within the same cache window produce
     # byte-identical JSON — repeat pollers (several browser tabs open on
     # the same view, a visitor's map re-render) can skip the re-send.
     etag = f'"{db.slim_cache_token()}-{limit}-{raw_bbox}"'
     if request.headers.get("If-None-Match") == etag:
         return web.Response(status=304, headers={"ETag": etag})
-    stations, total = db.get_slim(limit, bbox)
+    # A bbox filter reads every row, which is not for the event loop either.
+    stations, total = await asyncio.get_event_loop().run_in_executor(
+        None, db.get_slim, limit, bbox)
     return web.json_response(
         {"stations": stations, "count": total,
          "capped": total > len(stations)},
@@ -4494,8 +4527,7 @@ async def get_clusters(request: web.Request) -> web.Response:
     cell = min(max(cell, (n - s) / 256.0, (e - w) / 256.0, 0.01), 45.0)
     win = min(max(win, 60), 30 * 86400)
     db = mgr._station_db
-    async with _get_slim_lock():
-        await asyncio.get_event_loop().run_in_executor(None, db._slim_all)
+    await _slim_ready(db)
     etag = f'"{db.slim_cache_token()}-c-{cell}-{win}-{s},{w},{n},{e}"'
     if request.headers.get("If-None-Match") == etag:
         return web.Response(status=304, headers={"ETag": etag})

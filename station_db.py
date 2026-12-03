@@ -2389,7 +2389,31 @@ class StationDB:
         "self_beacon",
     )
 
+    # _SLIM_FIELDS up to the three that _slim_all() works out itself (online,
+    # last_seen, self_beacon), each with the record attribute it is read from.
+    _SLIM_ATTRS = tuple(
+        (k, "station_type" if k == "type" else k) for k in _SLIM_FIELDS
+        if k not in ("online", "last_seen", "self_beacon"))
+
     _SLIM_CACHE_TTL = 2.0
+
+    def slim_stale(self) -> bool:
+        """True when _slim_all() would rebuild: no rows yet, or the adaptive
+        window has passed."""
+        window = max(self._SLIM_CACHE_TTL, self._slim_build_s * 4.0)
+        return (self._slim_cache is None
+                or time.time() - self._slim_cache_ts >= window)
+
+    def _slim_rows(self) -> list[dict[str, Any]]:
+        """The rows as they stand, rebuilt only if there are none yet.
+
+        Readers do not wait for a rebuild: web_gui starts one in the
+        background when the rows are stale and answers from these
+        (F-2026-12-03-02). Calling _slim_all() here instead would also rebuild
+        on the event loop whenever the window ran out between the web
+        handler's refresh and this read."""
+        rows = self._slim_cache
+        return rows if rows is not None else self._slim_all()
 
     def _slim_all(self) -> list[dict[str, Any]]:
         """The shared, cached base for get_slim(): every station, slim
@@ -2412,26 +2436,40 @@ class StationDB:
         t0 = time.time()
         recs = sorted(list(self._stations.values()),
                       key=lambda r: r.last_seen or 0, reverse=True)
+        # Each row is read straight off the record. It used to go through
+        # to_dict(), which builds 45 keys to keep 16: on a 456k-station
+        # registry that was 70% of a 4.7 s rebuild, and 7-18 s on the server
+        # (F-2026-12-03-02). The rows are the same as before, key order
+        # included; check_slim_rebuild compares them with to_dict().
+        #
+        # Empty is not information, and at 4000 rows it is not free either.
+        # Measured on the live feed 2026-08-14, in a 1.24 MB response:
+        # city and district empty on 100% of rows (67 KB), self_beacon
+        # false on 100% (80 KB), ai_org empty on 97%, symbol_overlay on
+        # 62%, freq_mhz absent on 65%. A quarter of the payload was keys
+        # carrying nothing, re-sent every poll.
+        #
+        # `online` is deliberately NOT dropped when false: false means
+        # offline and null means unknown, and the map draws those
+        # differently. Absent reads as null, so dropping false would
+        # silently promote every offline station to unknown.
+        attrs = self._SLIM_ATTRS
+        thr = OFFLINE_THRESHOLD
+        now = time.time()
         out = []
         for r in recs:
-            d = r.to_dict()
-            # Empty is not information, and at 4000 rows it is not free either.
-            # Measured on the live feed 2026-08-14, in a 1.24 MB response:
-            # city and district empty on 100% of rows (67 KB), self_beacon
-            # false on 100% (80 KB), ai_org empty on 97%, symbol_overlay on
-            # 62%, freq_mhz absent on 65%. A quarter of the payload was keys
-            # carrying nothing, re-sent every poll.
-            #
-            # `online` is deliberately NOT dropped when false: false means
-            # offline and null means unknown, and the map draws those
-            # differently. Absent reads as null, so dropping false would
-            # silently promote every offline station to unknown.
             row = {}
-            for k in self._SLIM_FIELDS:
-                v = d[k]
-                if v is None or v == "" or (k == "self_beacon" and not v):
+            for k, a in attrs:
+                v = getattr(r, a)
+                if v is None or v == "":
                     continue
                 row[k] = v
+            if r.packet_count != 0:          # StationRecord.online
+                row["online"] = (now - r.last_seen) < thr.get(
+                    r.station_type, 4 * 3600)
+            row["last_seen"] = int(r.last_seen)
+            if r.self_beacon:
+                row["self_beacon"] = r.self_beacon
             out.append(row)
         self._slim_cache = out
         self._slim_cache_ts = time.time()
@@ -2448,7 +2486,7 @@ class StationDB:
         stations inside that box (applied before the cap, so a zoomed map
         view gets every station of the area even when the global list is
         capped). Returns (rows, total_matching_count)."""
-        rows = self._slim_all()
+        rows = self._slim_rows()
         if bbox is not None:
             s, w, n, e = bbox
             # .get(), not [] — v3.2.29 stopped emitting empty values to save a
@@ -2487,7 +2525,7 @@ class StationDB:
         cell = max(float(cell_deg), 1e-4)
         buckets: dict = {}
         total = 0
-        for r in self._slim_all():
+        for r in self._slim_rows():
             if (r.get("last_seen") or 0) < cut:
                 break                       # most recently heard first
             lat, lon = r.get("lat"), r.get("lon")

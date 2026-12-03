@@ -9222,3 +9222,41 @@ shown, row still a table row, text not on its own line.
 
 **Seen, 2026-12-03:** the operator checked v3.3.28 on the iPhone; it reads
 well. The "not yet seen" above is answered.
+
+## F-2026-12-03-02 — map requests waited 7-18 s for the station list about once a minute
+
+**Source:** the audit of 2026-12-03, measured on the server.
+
+A probe of `/api/stations` every 2 s for 10 minutes, on the server against
+the public port: 10 of 227 answers took 7.3-17.8 s, one every 40-80 s; the
+rest took about 0.03 s. `/api/info`, probed at the same time, stayed under
+0.6 s, so the event loop was not blocked: the waiting request was.
+
+Every map request (`/api/stations`, its `bbox` form, `/api/clusters`) went
+through `StationDB._slim_all()`, and when the adaptive cache window (four
+times the last build) had run out, the request waited for the rebuild. The
+rebuild sorts the whole registry (459,288 stations on the day; 419,192 on
+2026-11-18) and built a 45-key `to_dict()` per station to keep 16 keys. On a
+copy of the 2026-12-02 database (456,109 stations), on the desktop, the
+rebuild took 5.2 s, 70% of it in `to_dict()`; on the server it competes for
+the GIL with packet ingest.
+
+**Fix, v3.3.29:**
+
+- the rows are read straight off each record: 2.4 s instead of 5.2 s on the
+  same copy, and the JSON of all 456,109 rows is byte-identical to the old
+  path
+- once rows exist, a stale cache starts one rebuild in the background and
+  the request is answered from the rows already there (`_slim_ready`); only
+  the first request after a start waits
+- `get_slim()` and `slim_clusters()` read the rows as they stand
+  (`_slim_rows`), so a window running out between the handler's refresh and
+  the read can no longer rebuild on the event loop; the `bbox` filter, which
+  reads every row, now runs off the event loop too
+
+**`check_slim_rebuild`** fails on v3.3.28 with 7 problems: no `_slim_ready`,
+both handlers await `_slim_all()` themselves, and `get_slim()` and
+`slim_clusters()` can rebuild on the caller's thread.
+
+The registry still only grows (AUDIT-2026-11-18 §3.2): the rebuild's cost
+grows with it, now behind the request instead of in front of it.
