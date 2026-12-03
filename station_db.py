@@ -9,11 +9,12 @@ Developed by TA3HX, TA3PKS & TA3EKM
 from __future__ import annotations
 
 import bisect
+import heapq
 import json
-from array import array
 import math
 import re
 import sqlite3
+import threading
 import time
 from collections import deque
 from pathlib import Path
@@ -1139,6 +1140,7 @@ class StationRecord:
         "is_object",       # True = APRS Object packet (event advisory, not infra)
         "position_unreadable",  # sends a position we cannot read (F-2026-10-10-03)
         "unsaved",         # heard since the last flush to SQLite (not persisted)
+        "slim_dirty",      # queued for its map row (StationDB.slim_mark)
     )
 
     def __init__(self, callsign: str) -> None:
@@ -1201,6 +1203,7 @@ class StationRecord:
         # restarts, or every deploy would re-arm this false-positive class.
         self.is_object: bool = False
         self.unsaved: bool = True
+        self.slim_dirty: bool = False
 
     def update_from_parsed(self, parsed: dict[str, Any]) -> None:
         """Merge fields extracted from a new APRS packet into this record."""
@@ -1371,6 +1374,22 @@ class StationRecord:
 
 
 
+class _SlimResort(Exception):
+    """A map row would go out of last-heard order (the clock went back)."""
+
+
+def _row_cell(row: dict) -> Optional[int]:
+    """The grid cell of a map row, or None for a row without a position."""
+    lat, lon = row.get("lat"), row.get("lon")
+    if lat is None or lon is None:
+        return None
+    return (math.floor(lat) + 90) * 400 + math.floor(lon) + 180
+
+
+def _row_seen(row: dict) -> int:
+    return row["last_seen"]
+
+
 def _cell_key(lat_deg: int, lon_deg: int) -> int:
     """The slim-row grid's key for the 1-degree cell at (lat_deg, lon_deg),
     floors of a latitude and a longitude (F-2026-12-03-05)."""
@@ -1488,6 +1507,25 @@ class StationDB:
         # How long the last _slim_all() rebuild took; drives the adaptive
         # cache window so the rebuild can never cost more than it saves.
         self._slim_build_s: float = 0.0
+        # Kept up to date record by record (F-2026-12-03-06), owned by the
+        # thread holding _slim_lock; readers only see what _slim_publish()
+        # hands them. callsign -> row, oldest first; cell -> {callsign: row},
+        # oldest first; callsign -> when its row turns offline, and a heap
+        # of the same.
+        self._slim_q: deque = deque()
+        self._slim_lock = threading.Lock()
+        self._slim_order: Optional[dict] = None
+        self._slim_cells: dict = {}
+        self._slim_flip_at: dict = {}
+        self._slim_flips: list = []
+        self._slim_audit_ts: float = 0.0
+        self._slim_born = int(time.time() * 1000)
+        self._slim_version = 0
+        # For the caller to report (this module does not print).
+        self.slim_audit_last: Optional[tuple] = None   # (ts, differences, rows, examples)
+        self.slim_errors = 0
+        self.slim_last_error = ""
+        self.slim_resorts = 0
         # ── RF propagation link engine (phase 1) ──
         # Per-gate running stats of realised RF link distances (km):
         # gate → [count, ema_mean, ema_var].
@@ -1552,6 +1590,7 @@ class StationDB:
                 entry = self._db_entry(st)
                 if entry:
                     st.update_from_db(entry)
+                    self.slim_mark(st)
         return len(records)
 
     def _db_entry(self, st: "StationRecord") -> Optional[dict]:
@@ -1607,7 +1646,9 @@ class StationDB:
                 rec.update_from_db(entry)
         if own:
             rec.self_beacon = True
-        else:
+        # After every change above, so the map row is rebuilt from all of it.
+        self.slim_mark(rec)
+        if not own:
             # Our own beacon is fed in from the outbound log line, so it says
             # nothing about whether the feed is reaching us.
             # Not `prev`: that name is the station's previous position, and
@@ -2408,6 +2449,9 @@ class StationDB:
         if k not in ("online", "last_seen", "self_beacon"))
 
     _SLIM_CACHE_TTL = 2.0
+    # The safety net: every this many seconds one full build is compared
+    # with the rows kept record by record (F-2026-12-03-06).
+    _SLIM_AUDIT_S = 900.0
 
     def slim_stale(self) -> bool:
         """True when _slim_all() would rebuild: no rows yet, or the adaptive
@@ -2429,24 +2473,19 @@ class StationDB:
 
     def _slim_snapshot(self) -> "tuple[list[dict[str, Any]], dict]":
         """(rows, index): the rows as _slim_rows() gives them and a 1-degree
-        grid over them, {_cell_key(floor(lat), floor(lon)): [row positions]}, each
-        list newest first like the rows (F-2026-12-03-05). Rows set without
-        an index (tests do) get one built here."""
+        grid over them, {_cell_key(floor(lat), floor(lon)): (rows,)}, each
+        cell newest first like the rows (F-2026-12-03-05, -06). Rows set
+        without an index (tests do) get one built here."""
         rows = self._slim_rows()
         st = self._slim_state
         if st is not None and st[0] is rows:
             return st
-        grid: dict = {}
-        for i, r in enumerate(rows):
-            lat, lon = r.get("lat"), r.get("lon")
-            if lat is not None and lon is not None:
-                k = _cell_key(math.floor(lat), math.floor(lon))
-                cell = grid.get(k)
-                if cell is None:
-                    grid[k] = array("i", (i,))
-                else:
-                    cell.append(i)
-        st = (rows, grid)
+        cells: dict = {}
+        for r in rows:
+            k = _row_cell(r)
+            if k is not None:
+                cells.setdefault(k, []).append(r)
+        st = (rows, {k: tuple(v) for k, v in cells.items()})
         self._slim_state = st
         return st
 
@@ -2493,7 +2532,7 @@ class StationDB:
             held = sum(len(c) for _, _, c in cells if c)
             if held > len(rows) * StationDB._GRID_CUT_SHARE:
                 return None
-        out: list[int] = []
+        out: list[dict[str, Any]] = []
         for cy, cx, lst in cells:
             if not lst:
                 continue
@@ -2501,18 +2540,283 @@ class StationDB:
             if inner and cut is None:
                 out.extend(lst)
                 continue
-            for i in lst:
-                r = rows[i]
+            for r in lst:
                 if cut is not None and (r.get("last_seen") or 0) < cut:
                     break                       # each cell is newest first
                 if inner or (s <= r["lat"] <= n and w <= r["lon"] <= e):
-                    out.append(i)
-        out.sort()
-        return [rows[i] for i in out]
+                    out.append(r)
+        # Newest first across the cells. Stations heard in the same second
+        # may come in another order than the walk's (F-2026-12-03-06).
+        out.sort(key=_row_seen, reverse=True)
+        return out
+
+    def slim_mark(self, rec: "StationRecord") -> None:
+        """Queue a station for its map row: call it after any change to a
+        field the row carries (_SLIM_ATTRS, packet_count, last_seen,
+        self_beacon), and when a record leaves the registry.
+
+        The row is rebuilt at the next refresh, from the record as it stands
+        then. A record is queued once however often it changes, so the queue
+        never holds more than the registry. check_slim_live fails if a field
+        is assigned anywhere that does not end here (F-2026-12-03-06)."""
+        if not rec.slim_dirty:
+            rec.slim_dirty = True
+            self._slim_q.append(rec)
+
+    def _slim_row(self, r: "StationRecord", now: float) -> dict[str, Any]:
+        """The map row of one station as of `now`.
+
+        Each row is read straight off the record. It used to go through
+        to_dict(), which builds 45 keys to keep 16: on a 456k-station
+        registry that was 70% of a 4.7 s rebuild, and 7-18 s on the server
+        (F-2026-12-03-02). The rows are the same as before, key order
+        included; check_slim_rebuild compares them with to_dict().
+
+        Empty is not information, and at 4000 rows it is not free either.
+        Measured on the live feed 2026-08-14, in a 1.24 MB response:
+        city and district empty on 100% of rows (67 KB), self_beacon
+        false on 100% (80 KB), ai_org empty on 97%, symbol_overlay on
+        62%, freq_mhz absent on 65%. A quarter of the payload was keys
+        carrying nothing, re-sent every poll.
+
+        `online` is deliberately NOT dropped when false: false means
+        offline and null means unknown, and the map draws those
+        differently. Absent reads as null, so dropping false would
+        silently promote every offline station to unknown."""
+        row = {}
+        for k, a in self._SLIM_ATTRS:
+            v = getattr(r, a)
+            if v is None or v == "":
+                continue
+            row[k] = v
+        if r.packet_count != 0:          # StationRecord.online
+            row["online"] = (now - r.last_seen) < OFFLINE_THRESHOLD.get(
+                r.station_type, 4 * 3600)
+        row["last_seen"] = int(r.last_seen)
+        if r.self_beacon:
+            row["self_beacon"] = r.self_beacon
+        return row
+
+    def _slim_flip(self, cs: str, r: "StationRecord", row: dict) -> None:
+        """Schedule the moment an online row turns offline: no packet comes
+        to say so, only time passes."""
+        if row.get("online"):
+            t = r.last_seen + OFFLINE_THRESHOLD.get(r.station_type, 4 * 3600)
+            if self._slim_flip_at.get(cs) != t:
+                self._slim_flip_at[cs] = t
+                heapq.heappush(self._slim_flips, (t, cs))
+        else:
+            self._slim_flip_at.pop(cs, None)
+
+    def _slim_publish(self, rows: list, grid: dict) -> None:
+        # Rows and their index together, in one assignment, so a reader on
+        # another thread never pairs new rows with an old index. Neither is
+        # changed after this: the next refresh makes new ones.
+        self._slim_state = (rows, grid)
+        self._slim_cache = rows
+        self._slim_version += 1
+
+    def _slim_full(self, now: float) -> None:
+        """Every row built anew, and the structures that keep them: at
+        start, after a load, and whenever the incremental path cannot go
+        on (an error, a clock that went back)."""
+        q = self._slim_q
+        while q:                        # what changes after this is queued again
+            try:
+                q.popleft().slim_dirty = False
+            except IndexError:
+                break
+        recs = sorted(list(self._stations.values()),
+                      key=lambda r: r.last_seen or 0, reverse=True)
+        rows = [self._slim_row(r, now) for r in recs]
+        order: dict = {}
+        cells: dict = {}
+        self._slim_flip_at = {}
+        for r, row in zip(reversed(recs), reversed(rows)):     # oldest first
+            cs = r.callsign
+            order[cs] = row
+            k = _row_cell(row)
+            if k is not None:
+                c = cells.get(k)
+                if c is None:
+                    cells[k] = {cs: row}
+                else:
+                    c[cs] = row
+            if row.get("online"):
+                self._slim_flip_at[cs] = r.last_seen + OFFLINE_THRESHOLD.get(
+                    r.station_type, 4 * 3600)
+        self._slim_flips = [(t, cs) for cs, t in self._slim_flip_at.items()]
+        heapq.heapify(self._slim_flips)
+        self._slim_order = order
+        self._slim_cells = cells
+        self._slim_publish(rows, {k: tuple(reversed(c.values()))
+                                  for k, c in cells.items()})
+
+    def _slim_update(self, now: float) -> bool:
+        """Rebuild the rows of the queued stations and of those whose
+        online time ran out, and publish. False when nothing changed.
+        Raises _SlimResort when a row would go out of order (the clock
+        went back): the caller then builds in full."""
+        order = self._slim_order
+        cells = self._slim_cells
+        flip_at = self._slim_flip_at
+        heap = self._slim_flips
+        todo: dict = {}
+        q = self._slim_q
+        for _ in range(len(q)):
+            try:
+                rec = q.popleft()
+            except IndexError:
+                break
+            rec.slim_dirty = False      # before reading it: a change after
+            todo[rec.callsign] = rec    # this queues it again
+        due = []
+        while heap and heap[0][0] <= now:
+            due.append(heapq.heappop(heap))
+        for t, cs in due:
+            if flip_at.get(cs) == t:
+                del flip_at[cs]
+                todo.setdefault(cs, None)
+        if len(heap) > 2 * len(flip_at) + 1024:
+            heap[:] = [(t, cs) for cs, t in flip_at.items()]
+            heapq.heapify(heap)
+        if not todo:
+            return False
+        touched: set = set()
+        resort: set = set()
+        moved = []
+        changed = False
+        for cs in todo:
+            rec = self._stations.get(cs)
+            old = order.get(cs)
+            if rec is None:                          # pruned
+                if old is not None:
+                    del order[cs]
+                    k = _row_cell(old)
+                    if k is not None:
+                        c = cells[k]
+                        del c[cs]
+                        if not c:
+                            del cells[k]
+                        touched.add(k)
+                    flip_at.pop(cs, None)
+                    changed = True
+                continue
+            row = self._slim_row(rec, now)
+            self._slim_flip(cs, rec, row)
+            if row == old:
+                continue
+            changed = True
+            if old is None or old["last_seen"] != row["last_seen"]:
+                moved.append((rec.last_seen, cs, row, old))
+                continue
+            order[cs] = row                          # keeps its place
+            ko, kn = _row_cell(old), _row_cell(row)
+            if ko is not None and ko != kn:
+                c = cells[ko]
+                del c[cs]
+                if not c:
+                    del cells[ko]
+                touched.add(ko)
+            if kn is not None:
+                c = cells.get(kn)
+                if c is None:
+                    cells[kn] = {cs: row}
+                else:
+                    c[cs] = row
+                    if ko != kn:
+                        resort.add(kn)          # placed by when it was heard
+                touched.add(kn)
+        if moved:
+            moved.sort(key=lambda m: (m[0], m[1]))
+            moving = {m[1] for m in moved}
+            for cs in reversed(order):
+                if cs not in moving:
+                    if moved[0][2]["last_seen"] < order[cs]["last_seen"]:
+                        raise _SlimResort()
+                    break
+            for _, cs, row, old in moved:
+                order.pop(cs, None)
+                order[cs] = row                      # newest end
+                ko, kn = (_row_cell(old) if old is not None else None,
+                          _row_cell(row))
+                if ko is not None and ko != kn:
+                    c = cells[ko]
+                    del c[cs]
+                    if not c:
+                        del cells[ko]
+                    touched.add(ko)
+                if kn is not None:
+                    c = cells.get(kn)
+                    if c is None:
+                        cells[kn] = {cs: row}
+                    else:
+                        c.pop(cs, None)
+                        c[cs] = row
+                    touched.add(kn)
+        for k in resort:
+            c = cells.get(k)
+            if c:
+                cells[k] = dict(sorted(c.items(),
+                                       key=lambda kv: kv[1]["last_seen"]))
+        if not changed:
+            return False
+        grid = dict(self._slim_state[1]) if self._slim_state else {}
+        for k in touched:
+            c = cells.get(k)
+            if c:
+                grid[k] = tuple(reversed(c.values()))
+            else:
+                grid.pop(k, None)
+        self._slim_publish(list(reversed(order.values())), grid)
+        return True
+
+    def _slim_audit(self, now: float) -> int:
+        """The safety net: build every row in full and compare with the rows
+        kept record by record. Returns the differences found; with any, the
+        full build replaces them. A station changed while this runs is
+        queued again and is not counted."""
+        recs = list(self._stations.values())
+        want = {r.callsign: self._slim_row(r, now) for r in recs}
+        order = self._slim_order or {}
+        bad = [cs for cs, row in want.items() if order.get(cs) != row]
+        bad += [cs for cs in order if cs not in want]
+        prev = None
+        for row in order.values():                   # oldest first
+            if prev is not None and row["last_seen"] < prev:
+                bad.append(row["callsign"] + " (order)")
+                break
+            prev = row["last_seen"]
+        held = 0
+        for k, c in self._slim_cells.items():
+            held += len(c)
+            for cs, row in c.items():
+                if order.get(cs) is not row or _row_cell(row) != k:
+                    bad.append(cs + " (cell)")
+        if held != sum(1 for row in order.values()
+                       if _row_cell(row) is not None):
+            bad.append("(cell count)")
+        real = []
+        for cs in bad:
+            r = self._stations.get(cs.split(" ")[0])
+            if r is not None and r.slim_dirty:
+                continue                             # changed meanwhile
+            real.append(cs)
+        self.slim_audit_last = (now, len(real), len(want), real[:3])
+        if real:
+            self._slim_full(now)
+        return len(real)
 
     def _slim_all(self) -> list[dict[str, Any]]:
         """The shared, cached base for get_slim(): every station, slim
         fields only, most recently heard first.
+
+        Since v3.3.34 a refresh rebuilds only the rows of stations that
+        changed (slim_mark) or went offline, a few hundred of ~227k; the
+        full build of every row runs at start, after a load, on an error,
+        and every _SLIM_AUDIT_S as the safety net (F-2026-12-03-06). Until
+        then every refresh built every row: 1.5 s on the server, holding
+        the GIL while map requests waited for it.
 
         The cache window ADAPTS to how long the rebuild actually takes. A
         fixed 2 s window livelocked a worldwide feed once the registry grew
@@ -2523,70 +2827,36 @@ class StationDB:
         of the build cost keeps that from recurring at any registry size,
         instead of needing this constant re-tuned as the feed grows.
         """
-        now = time.time()
         window = max(self._SLIM_CACHE_TTL, self._slim_build_s * 4.0)
         if (self._slim_cache is not None
-                and now - self._slim_cache_ts < window):
+                and time.time() - self._slim_cache_ts < window):
             return self._slim_cache
-        t0 = time.time()
-        recs = sorted(list(self._stations.values()),
-                      key=lambda r: r.last_seen or 0, reverse=True)
-        # Each row is read straight off the record. It used to go through
-        # to_dict(), which builds 45 keys to keep 16: on a 456k-station
-        # registry that was 70% of a 4.7 s rebuild, and 7-18 s on the server
-        # (F-2026-12-03-02). The rows are the same as before, key order
-        # included; check_slim_rebuild compares them with to_dict().
-        #
-        # Empty is not information, and at 4000 rows it is not free either.
-        # Measured on the live feed 2026-08-14, in a 1.24 MB response:
-        # city and district empty on 100% of rows (67 KB), self_beacon
-        # false on 100% (80 KB), ai_org empty on 97%, symbol_overlay on
-        # 62%, freq_mhz absent on 65%. A quarter of the payload was keys
-        # carrying nothing, re-sent every poll.
-        #
-        # `online` is deliberately NOT dropped when false: false means
-        # offline and null means unknown, and the map draws those
-        # differently. Absent reads as null, so dropping false would
-        # silently promote every offline station to unknown.
-        attrs = self._SLIM_ATTRS
-        thr = OFFLINE_THRESHOLD
-        now = time.time()
-        floor = math.floor
-        out = []
-        grid: dict = {}
-        for r in recs:
-            row = {}
-            for k, a in attrs:
-                v = getattr(r, a)
-                if v is None or v == "":
-                    continue
-                row[k] = v
-            if r.packet_count != 0:          # StationRecord.online
-                row["online"] = (now - r.last_seen) < thr.get(
-                    r.station_type, 4 * 3600)
-            row["last_seen"] = int(r.last_seen)
-            if r.self_beacon:
-                row["self_beacon"] = r.self_beacon
-            lat, lon = row.get("lat"), row.get("lon")
-            if lat is not None and lon is not None:
-                # An int key and an array, not a (lat, lon) tuple and a
-                # list: the cyclic GC does not track either, and with
-                # tuples and lists it added 220 ms to a 1.3 s rebuild on
-                # the server (F-2026-12-03-05).
-                k = (floor(lat) + 90) * 400 + floor(lon) + 180
-                cell = grid.get(k)
-                if cell is None:
-                    grid[k] = array("i", (len(out),))
-                else:
-                    cell.append(len(out))
-            out.append(row)
-        # Rows and their index together, in one assignment, so a reader on
-        # another thread never pairs new rows with an old index.
-        self._slim_state = (out, grid)
-        self._slim_cache = out
-        self._slim_cache_ts = time.time()
-        self._slim_build_s = self._slim_cache_ts - t0
-        return out
+        with self._slim_lock:
+            # Another thread may have refreshed while this one waited.
+            if (self._slim_cache is not None
+                    and time.time() - self._slim_cache_ts < window):
+                return self._slim_cache
+            t0 = now = time.time()
+            full = self._slim_cache is None or self._slim_order is None
+            if not full:
+                try:
+                    self._slim_update(now)
+                    if now - self._slim_audit_ts >= self._SLIM_AUDIT_S:
+                        self._slim_audit_ts = now
+                        self._slim_audit(now)
+                except _SlimResort:
+                    self.slim_resorts += 1
+                    full = True
+                except Exception as e:      # noqa: BLE001 - fall back, counted
+                    self.slim_errors += 1
+                    self.slim_last_error = repr(e)
+                    full = True
+            if full:
+                self._slim_full(now)
+                self._slim_audit_ts = now
+            self._slim_cache_ts = time.time()
+            self._slim_build_s = self._slim_cache_ts - t0
+            return self._slim_cache
 
     def get_slim(
         self, limit: int = 0,
@@ -2676,11 +2946,12 @@ class StationDB:
 
     def slim_cache_token(self) -> str:
         """Cheap version stamp for the current get_slim() base — changes
-        exactly when _slim_all() would recompute. Used for ETag: identical
+        exactly when a refresh changed a row (F-2026-12-03-06), and with
+        every start. Used for ETag: identical
         bbox/limit requests within the same cache window return the same
         bytes, so a client holding a matching ETag can be told 304 instead
         of re-encoding/re-sending the payload."""
-        return str(int(self._slim_cache_ts * 1000))
+        return "%d.%d" % (self._slim_born, self._slim_version)
 
     def get_one(self, callsign: str) -> Optional[dict[str, Any]]:
         rec = self._stations.get(callsign)
@@ -2922,6 +3193,7 @@ class StationDB:
             if r.packet_count and (r.last_seen or 0) < cut:
                 if self._stations.get(cs) is r and (r.last_seen or 0) < cut:
                     self._stations.pop(cs, None)
+                    self.slim_mark(r)           # its map row goes too
                     gone += 1
         rows = 0
         if path and Path(path).exists():
@@ -3069,6 +3341,10 @@ class StationDB:
             # print statements and this count is not a reason to start.
             self.load_dropped_positions = dropped
             self.gone_count = self._count_gone(con)
+            if n:
+                # Loaded records were never marked: the next map refresh
+                # builds every row.
+                self._slim_order = None
             self._load_recent_hazards(con)
             if voided:
                 # Merged, not replaced: rows are rewritten only when their

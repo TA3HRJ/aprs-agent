@@ -9503,3 +9503,97 @@ prune had run at 11:44:30, so it was not the prune. The 4.85 s answer after
 the v3.3.32 deploy also came 2-3 minutes after a start. Neither appeared
 in a warm window. The cause is not found; the minute's `save_sqlite` is a
 candidate, not shown.
+
+## F-2026-12-03-06 — the map rows were all rebuilt every few seconds for a few hundred changes
+
+**Source:** F-2026-12-03-05 left the rebuild at +20% and named the cause:
+every refresh built all ~227k rows while only the stations heard since the
+last one had changed. The operator asked for the redesign.
+
+**Measured:** 65 stations heard a second over the last minute (44/s over
+ten), 86 packets a second. A 6-second window changes ~400 of ~227k rows.
+
+**Fix, v3.3.34:** the rows are kept record by record.
+- `StationDB.slim_mark(rec)` queues a station.
+  - Called by `ingest` after all its changes, `load_repeater_db`,
+    `prune_unheard` (the row leaves) and the AI note in `_analyze_one`.
+  - A flag on the record (`slim_dirty`) holds each station in the queue
+    once, so the queue never exceeds the registry.
+  - `load_sqlite` asks for a full build.
+- A refresh rebuilds only the queued rows and those whose online time ran
+  out, from a heap of the times they go offline.
+  - A row with a new `last_seen` moves to the newest end of the order and
+    of its cell.
+  - A row that changes cell without being heard (the repeater database
+    gave it a position) is placed in its cell by `last_seen`.
+  - It then publishes a new list and a copy of the grid with the touched
+    cells replaced. Readers only see published, unchanging objects; the
+    refresh thread alone changes the structures.
+- No lock between ingest and refresh. `_slim_lock` only keeps two
+  refreshes apart.
+- **Full build:** at start and after a load. Also on any error in the
+  incremental path (counted in `slim_errors`), and when a row would go out
+  of order because the clock went back (counted in `slim_resorts`).
+- **Safety net:** every 15 minutes (`_SLIM_AUDIT_S`) a full build is
+  compared with the kept rows: every row, the order and the cells. Stations
+  changed while it runs are not counted. Any difference triggers a full
+  rebuild. Every audit writes one journal line: `[stations] audit: N
+  differences in M rows`.
+- The grid's cells now hold the rows themselves, newest first.
+  `_bbox_rows` sorts what it gathers by `last_seen`. Stations heard in the
+  same second may come in another order than the walk's; nothing else
+  differs.
+- The ETag token changes only when a row changed, and with every start.
+
+**Measured on the server**, two copies of the live database (227,146
+stations), the last 160,000 real packets from `packets.log` (30 minutes)
+fed to v3.3.33 and v3.3.34 alike, the clock moved with the packets:
+
+| | v3.3.33 | v3.3.34 |
+|---|---|---|
+| refresh (every 2 s for v3.3.34) | full rebuild, median 1,805 ms, max 3.6 s | median 22.8 ms, p95 58.8 ms |
+| rows differing from a full v3.3.33 rebuild, checked each minute | | 0 every time |
+| differences found by the six audits | | 0 each |
+| errors / re-sorts | | 0 / 0 |
+| ingest per packet, 100,000 real packets | 78.2 µs | 80.1 µs |
+| memory of the first build (RSS) | +79 MB | +107 MB |
+
+The maximum refresh, 2.6 s, is the 15-minute audit.
+
+**Costs:**
+- About 28 MB of memory.
+- 1.9 µs per packet, about 0.02% of one core at 86 packets/s.
+- A state-holding structure where every refresh used to start over; the
+  audit is there for a change nobody queued.
+- The map's rows now turn over every 2 s instead of ~7 s, so a poll every
+  5 s will hardly ever get a 304. Measured on the live access log
+  (anonymised), 14 days to 3 December: 2,879 map API answers, 39 of them
+  304 (1.4%), none for `/api/clusters`. Losing them costs at most ~1.5 MB
+  in two weeks against 52.5 MB sent.
+
+**`check_slim_live`** checks:
+- 20 changes rebuild 20 rows, not every row.
+- 60 random rounds of packets, moves across cells, type changes, AI notes,
+  prunes and time passing equal a full build written out in the check, in
+  rows, order and grid.
+- A station given a position by the repeater database lands in its cell
+  by when it was heard.
+- An unqueued change is found by an explicit and by the timed audit.
+- The queue and the offline heap are bounded.
+- A failing refresh and a clock going back fall back without raising.
+- Packets, prunes, refreshes and reads on six threads at once raise
+  nothing.
+- An AST scan: every assignment to a map-row field is in a function that
+  queues (or runs only from one).
+
+It fails on v3.3.33 with 7 problems. Nine deliberate faults were each
+caught: offline times ignored, a moved row left in place in its cell, the
+queue without its flag, the AI note not queued, a pruned row kept, a cell
+not re-sorted, a blind audit, the clock check off, and ingest not queued.
+Two were missed at first: the timed audit repaired them before the
+comparison, and no test gave a station a position without a packet. The
+check now runs the audit only where it means to, and item 2a uses the
+repeater database.
+
+`check_slim_index` item 1 compares the order by `last_seen`, for the
+same-second ties.

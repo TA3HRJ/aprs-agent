@@ -10,8 +10,11 @@ them, about one Turkey-view request in twenty.
 What must hold (no network):
 
   1. get_slim(limit, bbox) and slim_clusters(bbox, cell, max_age) give the
-     same answer as the old walk of every row, rows and order included, on
-     random registries and boxes: edges at whole degrees, the poles and the
+     same answer as the old walk of every row on random registries and
+     boxes: the same rows, newest first, the same count, the same badges.
+     Stations heard in the same second may come in another order (since
+     v3.3.34, F-2026-12-03-06), so the order is compared by last_seen.
+     The boxes: edges at whole degrees, the poles and the
      antimeridian, a box with west > east, a box the size of the world,
      NaN and infinite bounds, stations without a position
   2. a box holding a small share of the stations does not iterate the rows
@@ -123,6 +126,36 @@ def boxes(rng: random.Random):
         yield (s, w, n, e)
 
 
+def same_slim(got, want) -> bool:
+    (g, gt), (w, wt) = got, want
+    if gt != wt or len(g) != len(w):
+        return False
+    if [r["last_seen"] for r in g] != [r["last_seen"] for r in w]:
+        return False
+    if len(w) == wt:                    # all of them: the same rows
+        key = lambda r: r["callsign"]   # noqa: E731
+        return sorted(g, key=key) == sorted(w, key=key)
+    # Capped: rows of the walk's answer, up to ties at the cap
+    full = {r["callsign"]: r for r in old_get_slim(ROWS, 0, BOX)[0]}
+    return all(full.get(r["callsign"]) == r for r in g)
+
+
+def same_clusters(got, want) -> bool:
+    (g, gt), (w, wt) = got, want
+    if gt != wt or len(g) != len(w):
+        return False
+
+    def canon(bs):
+        return sorted(json.dumps(b, sort_keys=True) if b["n"] == 1
+                      else "%d %.4f %.4f" % (b["n"], b["lat"], b["lon"])
+                      for b in bs)
+    return canon(g) == canon(w)
+
+
+ROWS: list = []
+BOX: tuple = ()
+
+
 class NoWalk(list):
     def __iter__(self):
         raise RuntimeError("walked every row")
@@ -138,11 +171,14 @@ def main() -> int:
 
     # 1 ---------------------------------------------------------------
     bad = 0
+    global ROWS, BOX
+    ROWS = rows
     for bbox in boxes(rng):
+        BOX = bbox
         for limit in (0, 50):
             got = db.get_slim(limit, bbox)
             want = old_get_slim(rows, limit, bbox)
-            if json.dumps(got) != json.dumps(want):
+            if not same_slim(got, want):
                 bad += 1
                 if bad <= 3:
                     p.append(f"1: get_slim({limit}, {bbox}) differs: "
@@ -151,9 +187,8 @@ def main() -> int:
             cut = now - age
             got = db.slim_clusters(bbox, cell, age)
             want = old_clusters(rows, bbox, cell, time.time() - age)
-            if json.dumps(got) != json.dumps(want) and \
-                    json.dumps(got) != json.dumps(old_clusters(rows, bbox,
-                                                               cell, cut)):
+            if not same_clusters(got, want) and not same_clusters(
+                    got, old_clusters(rows, bbox, cell, cut)):
                 bad += 1
                 if bad <= 3:
                     p.append(f"1: slim_clusters({bbox}, {cell}, {age}) "

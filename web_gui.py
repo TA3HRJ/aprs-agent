@@ -266,6 +266,33 @@ _slim_refresh: "asyncio.Task | None" = None
 async def _slim_rebuild(db: "StationDB") -> None:
     async with _get_slim_lock():
         await asyncio.get_event_loop().run_in_executor(None, db._slim_all)
+    _slim_report(db)
+
+
+_slim_said: dict = {}
+
+
+def _slim_report(db: "StationDB") -> None:
+    """Journal what the map rows' safety net found (F-2026-12-03-06): every
+    audit in one line; an error or a re-sort the first time, then at 10,
+    100, 1000... so a fault that repeats every refresh stays loud without
+    flooding."""
+    a = db.slim_audit_last
+    if a is not None and _slim_said.get("audit") != a[0]:
+        _slim_said["audit"] = a[0]
+        print(f"[stations] audit: {a[1]} differences in {a[2]} rows"
+              + (f", rebuilt in full: {', '.join(a[3])}" if a[1] else ""),
+              file=sys.__stderr__)
+    for key, n, what in (
+            ("errors", db.slim_errors,
+             f"incremental refresh failed, rebuilt in full: "
+             f"{db.slim_last_error}"),
+            ("resorts", db.slim_resorts,
+             "a row went out of order (clock went back), rebuilt in full")):
+        if n and n != _slim_said.get(key) and (
+                n == 1 or str(n).strip("0") == "1"):
+            _slim_said[key] = n
+            print(f"[stations] {what} ({n} so far)", file=sys.__stderr__)
 
 
 async def _slim_ready(db: "StationDB") -> None:
@@ -2706,6 +2733,7 @@ class AgentManager:
             rec.ai_org = station_db_module.clean_ai_org(result.get("org"))
             rec.ai_description = station_db_module.clean_ai_description(
                 result.get("description"))
+            self._station_db.slim_mark(rec)     # ai_org is on the map row
             if rec.ai_org or rec.ai_description:
                 print(
                     f"[station-ai] {rec.callsign}: org={rec.ai_org!r} desc={rec.ai_description!r}",
