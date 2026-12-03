@@ -9493,3 +9493,13 @@ instead of every few seconds: a redesign, not measured.
 **`check_slim_index`** item 2 now probes clusters with a four-cell box; a
 Turkey box holds 40% of its synthetic registry, where the walk is the
 right choice. It fails on v3.3.31 for the `bbox` and for the clusters.
+
+**On the server, v3.3.33 deployed 11:42 CET.** Probe 11:45-11:49, the
+same three requests every 2 s, 300 answers. Turkey `bbox` p50 34 ms, p95
+125 ms; Turkey clusters p50 13 ms; Europe clusters p50 143 ms, max 0.77 s.
+
+One answer was over 1 s: a Turkey `bbox` at 11:45:26, 3.07 s. The first
+prune had run at 11:44:30, so it was not the prune. The 4.85 s answer after
+the v3.3.32 deploy also came 2-3 minutes after a start. Neither appeared
+in a warm window. The cause is not found; the minute's `save_sqlite` is a
+candidate, not shown.
