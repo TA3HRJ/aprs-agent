@@ -9307,3 +9307,11 @@ station pruned from the executor thread between the two would have raised
 **`check_registry_prune`** fails on v3.3.29 with 4 problems: no
 `prune_unheard`, the persist loop never prunes, and `ingest`/`search` read
 with `[]` after an `in` test.
+
+**On the server, v3.3.30 deployed 08:46:** the first prune, two minutes
+after start, removed 232,536 stations (232,536 rows); the database holds
+226,890. RSS 0.92 GB at 12 minutes (0.96 GB at 3 minutes after the v3.3.29
+start). Probe 08:53-08:58, three map requests every 2 s: 11 of 312 answers
+over 1 s, the longest 1.4 s, all but one the Turkey `bbox` form (v3.3.29: 33
+of 471, longest 2.4 s). What remains is the `bbox` filter reading every row
+while a rebuild runs beside it; a spatial index would remove it.
