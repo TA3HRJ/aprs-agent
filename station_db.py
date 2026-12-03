@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import bisect
 import json
+from array import array
 import math
 import re
 import sqlite3
@@ -1369,6 +1370,12 @@ class StationRecord:
         }
 
 
+
+def _cell_key(lat_deg: int, lon_deg: int) -> int:
+    """The slim-row grid's key for the 1-degree cell at (lat_deg, lon_deg),
+    floors of a latitude and a longitude (F-2026-12-03-05)."""
+    return (lat_deg + 90) * 400 + lon_deg + 180
+
 class StationDB:
     """
     In-memory station registry.
@@ -1475,6 +1482,8 @@ class StationDB:
         # per _SLIM_CACHE_TTL; per-request bbox/limit filtering stays cheap
         # list-comprehension work on top of the shared result.
         self._slim_cache: Optional[list[dict[str, Any]]] = None
+        # (rows, 1-degree grid over them), set together (_slim_snapshot)
+        self._slim_state: "Optional[tuple[list, dict]]" = None
         self._slim_cache_ts: float = 0.0
         # How long the last _slim_all() rebuild took; drives the adaptive
         # cache window so the rebuild can never cost more than it saves.
@@ -2418,6 +2427,90 @@ class StationDB:
         rows = self._slim_cache
         return rows if rows is not None else self._slim_all()
 
+    def _slim_snapshot(self) -> "tuple[list[dict[str, Any]], dict]":
+        """(rows, index): the rows as _slim_rows() gives them and a 1-degree
+        grid over them, {_cell_key(floor(lat), floor(lon)): [row positions]}, each
+        list newest first like the rows (F-2026-12-03-05). Rows set without
+        an index (tests do) get one built here."""
+        rows = self._slim_rows()
+        st = self._slim_state
+        if st is not None and st[0] is rows:
+            return st
+        grid: dict = {}
+        for i, r in enumerate(rows):
+            lat, lon = r.get("lat"), r.get("lon")
+            if lat is not None and lon is not None:
+                k = _cell_key(math.floor(lat), math.floor(lon))
+                cell = grid.get(k)
+                if cell is None:
+                    grid[k] = array("i", (i,))
+                else:
+                    cell.append(i)
+        st = (rows, grid)
+        self._slim_state = st
+        return st
+
+    @staticmethod
+    def _bbox_rows(
+        rows: list, grid: dict,
+        bbox: "tuple[float, float, float, float]",
+        cut: Optional[float] = None,
+    ) -> list[dict[str, Any]]:
+        """The rows of the stations inside bbox (and heard at or after
+        `cut`, if given), in row order: the same rows in the same order a
+        walk of every row gives, from only the grid cells the box touches.
+
+        Before this, a bbox read all ~227k rows on every request, 1-2.4 s on
+        the server beside a rebuild (F-2026-12-03-05)."""
+        s, w, n, e = bbox
+        if s != s or w != w or n != n or e != e:          # NaN: matches nothing
+            return []
+        # Infinite or absurd bounds clamp to the same answer, and floor()
+        # cannot take an infinity.
+        s, w, n, e = (min(max(v, -1000.0), 1000.0) for v in (s, w, n, e))
+        lat0, lat1 = max(math.floor(s), -90), min(math.floor(n), 90)
+        lon0, lon1 = max(math.floor(w), -180), min(math.floor(e), 180)
+        if lat0 > lat1 or lon0 > lon1:
+            return []
+        if (lat1 - lat0 + 1) * (lon1 - lon0 + 1) > len(grid):
+            # A box with more cells than the grid holds is most of the
+            # world: the walk every request made before is cheaper than
+            # gathering and sorting nearly all of the rows. It stays as it
+            # was, row for row: through positions it cost 20-35 ms more.
+            if cut is None:
+                return [r for r in rows
+                        if r.get("lat") is not None
+                        and r.get("lon") is not None
+                        and s <= r["lat"] <= n and w <= r["lon"] <= e]
+            found = []
+            for r in rows:
+                if (r.get("last_seen") or 0) < cut:
+                    break
+                lat, lon = r.get("lat"), r.get("lon")
+                if (lat is not None and lon is not None
+                        and s <= lat <= n and w <= lon <= e):
+                    found.append(r)
+            return found
+        out: list[int] = []
+        cells = [(y, x, grid.get(_cell_key(y, x)))
+                 for y in range(lat0, lat1 + 1)
+                 for x in range(lon0, lon1 + 1)]
+        for cy, cx, lst in cells:
+            if not lst:
+                continue
+            inner = s <= cy and cy + 1 <= n and w <= cx and cx + 1 <= e
+            if inner and cut is None:
+                out.extend(lst)
+                continue
+            for i in lst:
+                r = rows[i]
+                if cut is not None and (r.get("last_seen") or 0) < cut:
+                    break                       # each cell is newest first
+                if inner or (s <= r["lat"] <= n and w <= r["lon"] <= e):
+                    out.append(i)
+        out.sort()
+        return [rows[i] for i in out]
+
     def _slim_all(self) -> list[dict[str, Any]]:
         """The shared, cached base for get_slim(): every station, slim
         fields only, most recently heard first.
@@ -2459,7 +2552,9 @@ class StationDB:
         attrs = self._SLIM_ATTRS
         thr = OFFLINE_THRESHOLD
         now = time.time()
+        floor = math.floor
         out = []
+        grid: dict = {}
         for r in recs:
             row = {}
             for k, a in attrs:
@@ -2473,7 +2568,22 @@ class StationDB:
             row["last_seen"] = int(r.last_seen)
             if r.self_beacon:
                 row["self_beacon"] = r.self_beacon
+            lat, lon = row.get("lat"), row.get("lon")
+            if lat is not None and lon is not None:
+                # An int key and an array, not a (lat, lon) tuple and a
+                # list: the cyclic GC does not track either, and with
+                # tuples and lists it added 220 ms to a 1.3 s rebuild on
+                # the server (F-2026-12-03-05).
+                k = (floor(lat) + 90) * 400 + floor(lon) + 180
+                cell = grid.get(k)
+                if cell is None:
+                    grid[k] = array("i", (len(out),))
+                else:
+                    cell.append(len(out))
             out.append(row)
+        # Rows and their index together, in one assignment, so a reader on
+        # another thread never pairs new rows with an old index.
+        self._slim_state = (out, grid)
         self._slim_cache = out
         self._slim_cache_ts = time.time()
         self._slim_build_s = self._slim_cache_ts - t0
@@ -2489,19 +2599,17 @@ class StationDB:
         stations inside that box (applied before the cap, so a zoomed map
         view gets every station of the area even when the global list is
         capped). Returns (rows, total_matching_count)."""
-        rows = self._slim_rows()
         if bbox is not None:
-            s, w, n, e = bbox
-            # .get(), not [] — v3.2.29 stopped emitting empty values to save a
-            # quarter of the payload, and a station with no position has no
-            # "lat" key at all. This indexed it directly and raised KeyError,
-            # so every bbox request answered 500 for a day. Nothing noticed
-            # because the map asks without a bbox: 2,739 requests to 4 in the
-            # access log. Found by measuring what bbox would save, which is
-            # the one thing that had to touch this path.
-            rows = [r for r in rows
-                    if r.get("lat") is not None and r.get("lon") is not None
-                    and s <= r["lat"] <= n and w <= r["lon"] <= e]
+            # Through the grid, not a walk of every row (F-2026-12-03-05).
+            # A station with no position has no "lat" key at all (v3.2.29
+            # dropped empty values) and is simply not in the grid; reading
+            # it with [] once answered every bbox request with 500 for a day.
+            rows = self._bbox_rows(*self._slim_snapshot(), bbox)
+            total = len(rows)
+            if limit > 0:
+                rows = rows[:limit]
+            return rows, total
+        rows = self._slim_rows()
         total = len(rows)
         if limit > 0:
             rows = rows[:limit]
@@ -2523,18 +2631,14 @@ class StationDB:
         meanings. Counted here there is no cap, and the answer is a few
         hundred buckets instead of thousands of rows.
         """
-        s, w, n, e = bbox
         cut = time.time() - max_age_s
         cell = max(float(cell_deg), 1e-4)
         buckets: dict = {}
         total = 0
-        for r in self._slim_rows():
-            if (r.get("last_seen") or 0) < cut:
-                break                       # most recently heard first
-            lat, lon = r.get("lat"), r.get("lon")
-            if (lat is None or lon is None
-                    or not (s <= lat <= n and w <= lon <= e)):
-                continue
+        # The stations of the box heard since `cut`, newest first, from the
+        # grid cells the box touches (F-2026-12-03-05).
+        for r in self._bbox_rows(*self._slim_snapshot(), bbox, cut):
+            lat, lon = r["lat"], r["lon"]
             total += 1
             k = (math.floor(lat / cell), math.floor(lon / cell))
             b = buckets.get(k)

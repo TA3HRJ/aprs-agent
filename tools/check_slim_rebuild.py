@@ -17,7 +17,8 @@ What must hold (no network):
      when it finishes; with no rows at all it waits for the first build
   3. get_stations and get_clusters go through _slim_ready() and do not
      await _slim_all() themselves; get_slim() and slim_clusters() read the
-     rows through _slim_rows(), never rebuilding on the caller's thread
+     rows through _slim_rows() (bbox reads via _slim_snapshot(), which
+     uses it), never rebuilding on the caller's thread
 
 Usage:  python tools/check_slim_rebuild.py
 Exit code 1 on failure.
@@ -141,9 +142,18 @@ def main() -> int:
             p.append(f"3: {name} does not use _slim_ready()")
         if re.search(r"run_in_executor\(\s*None\s*,\s*db\._slim_all", src):
             p.append(f"3: {name} awaits _slim_all() itself")
+    # Since v3.3.32 the bbox reads go through _slim_snapshot(), which pairs
+    # the rows with their grid index (F-2026-12-03-05); it must read them
+    # through _slim_rows() in turn.
+    snap = inspect.getsource(StationDB._slim_snapshot) \
+        if hasattr(StationDB, "_slim_snapshot") else ""
+    if snap and ("_slim_all(" in snap or "_slim_rows(" not in snap):
+        p.append("3: StationDB._slim_snapshot can rebuild on the caller's "
+                 "thread")
     for name in ("get_slim", "slim_clusters"):
         src = inspect.getsource(getattr(StationDB, name))
-        if "_slim_all(" in src or "_slim_rows(" not in src:
+        reads = "_slim_rows(" in src or (snap and "_slim_snapshot(" in src)
+        if "_slim_all(" in src or not reads:
             p.append(f"3: StationDB.{name} can rebuild on the caller's "
                      "thread")
 

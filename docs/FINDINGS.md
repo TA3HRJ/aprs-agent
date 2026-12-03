@@ -9361,3 +9361,67 @@ and the baked English) and privacy.html (both languages, "last updated" 3
 December 2026) said the same "no time limit". They now state the 30 days
 and the callsign kept for the count. The landing site's counter reads
 `/api/counters` `stations` and shows 459,484 again.
+
+## F-2026-12-03-05 — every map box read every station row
+
+**Source:** what was left of the slowness after F-2026-12-03-03. The probe
+then showed 11 of 312 map answers over 1 s, the longest 1.4 s. All but one
+were the Turkey `bbox` form.
+
+`get_slim(bbox=)` (`/api/stations?bbox=`) and `slim_clusters()`
+(`/api/clusters`) filtered the slim rows with a walk of all of them, about
+227k after the prune. A Turkey view read every station in the world to find
+the few thousand inside it. That took ~100 ms on an idle server and much
+longer while a rebuild held the GIL beside it.
+
+**Fix, v3.3.32:**
+
+- `_slim_all()` builds, with the rows, a 1-degree grid:
+  `{cell: positions of its rows}`. Each cell is newest first, like the rows.
+  - The keys are ints (`_cell_key`), not `(lat, lon)` tuples.
+  - The cells are `array("i")`, not lists.
+  - Rows and grid are published in one assignment (`_slim_state`), so a
+    reader on another thread never pairs new rows with an old grid.
+- `_bbox_rows()` reads only the cells the box touches.
+  - A cell wholly inside the box is taken without testing its rows.
+  - Positions are sorted back into row order, so the answer is the same rows
+    in the same order the walk gave.
+  - A box with more cells than the grid holds (the world) keeps the old walk
+    unchanged, because gathering nearly every row costs more there.
+  - NaN bounds match nothing, as before.
+  - Infinite bounds are clamped.
+
+**Measured on the server**, `nice` 19, Python 3.12, against a copy of the
+live database (226,959 stations), old and new code in the same process,
+medians of 9:
+
+| request | v3.3.31 | v3.3.32 |
+|---|---|---|
+| Turkey `bbox` | 104.7 ms | 3.1 ms |
+| Istanbul `bbox` | 86.6 ms | 1.5 ms |
+| Europe `bbox` | 121.8 ms | 32.5 ms |
+| world `bbox` | 148.6 ms | 143.8 ms |
+| Turkey clusters, 24 h | 41.3 ms | 3.1 ms |
+| Europe clusters, 24 h | 66.4 ms | 71.3 ms |
+| world clusters, 24 h | 91.9 ms | 105.3 ms |
+
+Every answer was identical.
+
+**The cost:** the rebuild is slower, 1.50 s → 1.80 s (median of 7, +20%).
+Building the grid alone takes 206-232 ms.
+- Five ways of writing that loop all measured 210-290 ms. It is CPython's
+  per-row work, not the data structure.
+- The rebuild runs at most once per four of its own durations, so the grid
+  costs about 4% of one core while the map is in use. A Turkey view saves
+  ~100 ms per request.
+- The world-scale clusters are 5-15% slower: the walk is the same, but the
+  rows pass through a list first.
+
+**`check_slim_index`** compares `get_slim` and `slim_clusters` with the old
+walk on random registries and 300+ random boxes (edges, poles, antimeridian,
+west > east, NaN and infinite bounds). It also fails if a Turkey box iterates
+the rows at all. It fails on v3.3.31 ("a Turkey-sized box walks every row").
+
+`check_slim_rebuild` item 3 now follows the bbox reads through
+`_slim_snapshot()` to `_slim_rows()`. It fails if `_slim_snapshot` calls
+`_slim_all()`.
