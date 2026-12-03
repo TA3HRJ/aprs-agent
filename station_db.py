@@ -2683,9 +2683,19 @@ class StationDB:
                 q.popleft().slim_dirty = False
             except IndexError:
                 break
-        recs = sorted(list(self._stations.values()),
-                      key=lambda r: r.last_seen or 0, reverse=True)
+        # Each row is placed by the last_seen it carries. Sorting the
+        # records first and building their rows after placed a station heard
+        # in between (the build takes seconds, packets keep coming) by its
+        # older time, and no later refresh moved it: its row had not changed
+        # since (F-2026-12-03-09).
+        recs = list(self._stations.values())
         rows = [self._slim_row(r, now) for r in recs]
+        # Floats: they sort in CPython's fast path, last_seen's ints do not
+        # (F-2026-12-03-07); and no tuple per row for the GC to track.
+        keys = [float(row["last_seen"]) for row in rows]
+        place = sorted(range(len(rows)), key=keys.__getitem__, reverse=True)
+        rows = [rows[i] for i in place]
+        recs = [recs[i] for i in place]
         order: dict = {}
         self._slim_flip_at = {}
         for r, row in zip(reversed(recs), reversed(rows)):     # oldest first
@@ -2760,7 +2770,7 @@ class StationDB:
                 continue
             changed = True
             if old is None or old["last_seen"] != row["last_seen"]:
-                moved.append((rec.last_seen, cs, row, old))
+                moved.append((row["last_seen"], cs, row, old))
                 continue
             order[cs] = row                          # keeps its place
             seq = seqof[cs]                          # and its number

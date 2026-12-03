@@ -9504,6 +9504,11 @@ the v3.3.32 deploy also came 2-3 minutes after a start. Neither appeared
 in a warm window. The cause is not found; the minute's `save_sqlite` is a
 candidate, not shown.
 
+**Correction (F-2026-12-03-08):** found. The first map request after a start
+waits for the first full build of the rows, and these were the probe's first
+requests: after the v3.3.35 deploy the first one took 5.56 s, with no other
+map request before it in the access log.
+
 ## F-2026-12-03-06 — the map rows were all rebuilt every few seconds for a few hundred changes
 
 **Source:** F-2026-12-03-05 left the rebuild at +20% and named the cause:
@@ -9690,3 +9695,70 @@ the ints that lie together in memory sort faster.
     snapshot's numbers — were hidden by renumbering every round and by no
     test using the snapshot. Item 2 now renumbers every other round, and
     item 1 also reads through the snapshot.
+
+**Live, v3.3.35:** two probes, three requests every 2 s.
+- 15:43-15:50, three to ten minutes after the start: 23 of 450 answers over
+  0.5 s.
+- 16:01-16:08: 35 of 450 answers over 0.5 s. Turkey `bbox` p50 66 ms; Europe
+  clusters p50 230 ms, p95 1.06 s, max 3.0 s.
+- Not comparable with v3.3.34's warm probe (1 of 381): since 15:17 an
+  OpenWebRX stream through an SSH tunnel had been taking about 80% of one
+  core. The load average was 3.8-4.7 on four cores, 14% of the CPU in the
+  kernel. The interleaved A/B above, in one process, stays the measure.
+- 16:01:17 brought the first live audit and a full rebuild (F-2026-12-03-09).
+
+## F-2026-12-03-08 — the first map request after a start waited for the whole first build
+
+**Source:** F-2026-12-03-05 recorded one answer over 3 s two to three
+minutes after each of two deploys (3.07 s, 4.85 s), cause not found.
+
+**Measured:** v3.3.35 started at 15:40:31. The first map request, a Turkey
+`bbox` on the server at 15:42:20, took 5.56 s; the next four took 0.04-0.18 s.
+The access log has no map request between the two times, only
+`/api/counters`. `_slim_ready` waits when no rows exist yet, by design: such
+a request has nothing to answer from. Nothing built them before the first
+request.
+
+**Fix, v3.3.36:** `on_startup` starts `_slim_ready` in the background, as it
+already did for the silence cells (`cells_warm_task`). A map request that
+comes while it runs waits only for the rest of the build.
+
+**Cost:** the first build runs at every start, map or no map: 2-3 s of one
+core in the background (measured 2.6-3.2 s on 3 December under load).
+
+**`check_slim_rebuild`** item 4: `on_startup` starts the task. It fails on
+v3.3.35.
+
+## F-2026-12-03-09 — a station heard during a full build kept a misplaced row
+
+**Source:** the first live audit after the v3.3.35 deploy, 16:01:17:
+`[stations] audit: 1 differences in 227229 rows, rebuilt in full:
+STN209-5 (order)`. The row's content was right; its place was not.
+
+**Cause:** `_slim_full` sorted the records by `last_seen` and then built
+their rows. The build takes 2-3 s on the server while ~86 packets a second
+arrive on another thread. A station heard in between got a row with the new
+time in the old time's place. The packet queued it, but the next refresh
+found its row unchanged, so the row stayed until the audit. The audit stops
+at the first row out of order, so the count is a lower bound.
+- Before v3.3.34 every rebuild started over, so the misplacement lasted
+  seconds; since then it lasted up to 15 minutes.
+- What it costs a reader: the clusters' time cut stops at the first row
+  older than the cut. A station misplaced among older rows went uncounted
+  in the "heard in the last hour" badges, and a capped list could miss it.
+
+**Fix, v3.3.36:**
+- `_slim_full` builds every row first, then orders the rows by the
+  `last_seen` each row carries. The sort is on floats, by index, with no
+  tuple per row.
+- `_slim_update` sorts moved rows by their own `last_seen` too; it read the
+  record again after building the row.
+
+**Cost:** the full build, A/B on the server, 12 runs each: median 2.91 →
+3.05 s, minimum 2.60 → 2.67 s. A row-keyed sort through tuples cost
+3.2 → 4.0 s and was dropped.
+
+**`check_slim_live`** item 9: a packet lands, as on the other thread, after
+the full build has started; after the next refresh the rows must be newest
+first. It fails on v3.3.35.
+

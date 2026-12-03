@@ -5788,6 +5788,10 @@ async def on_startup(app: web.Application) -> None:
     # click after a restart came to fail while every later one worked.
     app["cells_warm_task"] = asyncio.create_task(
         silence_cells_cached(mgr._station_db, mgr._sta_db_path))
+    # The map's station rows likewise: the first map request after a start
+    # waited for their first full build, 5.6 s on the server (F-2026-12-03-08).
+    # A request that comes while this runs waits only for the rest of it.
+    app["slim_warm_task"] = asyncio.create_task(_slim_ready(mgr._station_db))
     # Optional read-only public server on a separate port. A broken config
     # raises ConfigError; the admin app must still come up so the operator
     # can see the error and fix the file.

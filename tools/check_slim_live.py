@@ -27,6 +27,9 @@ What must hold (no network):
   6. packets, prunes, refreshes and map reads on separate threads at once
      raise nothing, every row a box read returns lies in the box, and the
      rows end up equal to a full build
+  9. a packet that lands during a full build, after the order is read and
+     before its station's row is built, does not leave that row out of
+     order (live 2026-12-03, F-2026-12-03-09)
   8. renumbering the rows (the holes moved rows leave behind) keeps all of
      the above; items 2 and 6 renumber often
   7. every assignment to a field the map row carries is in a function that
@@ -281,6 +284,24 @@ def run(p: list, rng: random.Random, clock: Clock) -> None:
         p.append(f"8: the rounds renumbered {db.slim_renumbers} times; "
                  "item 8 tests nothing")
     del db._slim_holes_max
+
+    # 9 ---------------------------------------------------------------
+    target = min(list(db._stations.values())[1:], key=lambda r: r.last_seen)
+    real_row = db._slim_row
+    fired = []
+
+    def racing(r, now):
+        if not fired:                   # as ingest on the other thread does
+            fired.append(1)
+            target.last_seen = int(clock.t)
+            db.slim_mark(target)
+        return real_row(r, now)
+    db._slim_row = racing
+    db._slim_full(clock.t)
+    del db._slim_row
+    refresh(db)
+    p += [f"9: a packet during a full build: {b}"
+          for b in compare(db, clock.t)]
 
     # 3 ---------------------------------------------------------------
     r = next(r for r in db._stations.values() if r.lat is not None)

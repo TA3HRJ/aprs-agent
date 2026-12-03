@@ -19,6 +19,9 @@ What must hold (no network):
      await _slim_all() themselves; get_slim() and slim_clusters() read the
      rows through _slim_rows() (bbox reads via _slim_snapshot(), which
      uses it), never rebuilding on the caller's thread
+  4. the app's startup builds the rows in the background, so the first
+     map request after a start does not wait for the whole first build:
+     5.6 s on the server for v3.3.35 (F-2026-12-03-08)
 
 Usage:  python tools/check_slim_rebuild.py
 Exit code 1 on failure.
@@ -156,6 +159,13 @@ def main() -> int:
         if "_slim_all(" in src or not reads:
             p.append(f"3: StationDB.{name} can rebuild on the caller's "
                      "thread")
+
+    # 4 ---------------------------------------------------------------
+    src = inspect.getsource(web_gui.on_startup)
+    if not re.search(r"create_task\(\s*_slim_ready\(\s*mgr\._station_db\s*\)",
+                     src):
+        p.append("4: startup does not build the map rows; the first map "
+                 "request after a start waits for the first build")
 
     for x in p:
         print("  FAIL", x)
