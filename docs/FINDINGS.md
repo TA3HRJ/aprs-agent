@@ -9597,3 +9597,96 @@ repeater database.
 
 `check_slim_index` item 1 compares the order by `last_seen`, for the
 same-second ties.
+
+**Correction (F-2026-12-03-07):** the bullet on the grid's cells above cost
+every `bbox` request time, which this entry did not measure: Europe 27 → 84
+ms against v3.3.33. Since v3.3.35 the cells hold the rows' numbers again and
+the order is the walk's exactly, same-second ties included.
+
+## F-2026-12-03-07 — v3.3.34 made every large `bbox` slower than v3.3.33
+
+**Source:** after the v3.3.34 deploy, the operator's standard (no request
+slower than before) was checked with a query A/B, which F-2026-12-03-06
+had not run. On the server, a copy of the live database, v3.3.33 and v3.3.34
+on the same registry in one process, requests interleaved, medians of 21:
+
+| `bbox`, limit 3000 | v3.3.33 | v3.3.34 |
+|---|---|---|
+| Turkey | 2.7 ms | 4.5 ms |
+| Germany | 12 ms | 23 ms |
+| Europe | 27 ms | 84-95 ms |
+| USA | 22 ms | 63 ms |
+| Japan | 2.2 ms | 3.3 ms |
+
+The clusters (the time-cut path) did not change. Live, the warm probe after
+the v3.3.34 deploy (381 answers, every 2 s) had one answer over 0.5 s where
+v3.3.33's had ten, but the Turkey `bbox` p50 rose from 34 to 62 ms.
+
+**Cause:** v3.3.34's cells held the rows, so `_bbox_rows` sorted what it
+gathered with `key=last_seen`. Profiled on the server for Europe's 66,219
+rows: gathering 5.1 ms, the sort 78.4 ms. `last_seen` (~1.76e9) is past
+2**30, the size CPython's sort compares in its fast path; 66,000 such ints
+sort in 28.9 ms against 14.5 ms below 2**30 (Python 3.12 on the server),
+before the key function's call per row. v3.3.33 sorted row positions, small
+ints, but they had to be rebuilt with the whole grid.
+
+**Fix, v3.3.35:** each kept row has a number that rises with its place in
+the order (`_slim_seq`), and `_slim_byseq` maps numbers to rows.
+- The cells hold numbers, newest first, as fresh ints made together
+  (`_cell_tuple`). `_bbox_rows` sorts the numbers and maps them to rows:
+  the walk's order exactly, same-second ties included.
+- A moved row gets the next number, and its old slot is emptied. A row
+  changed in place keeps its number.
+- Each refresh copies the list before changing it, so a reader keeps
+  the list it was handed.
+- When the holes outnumber the rows (+4096), `_slim_renumber` closes them up
+  without reading the rows: about every 50 minutes on the server.
+- The audit also checks the numbers: rising with the order, each pointing
+  at its row, and no row kept for a station that left.
+
+**Measured on the server**, interleaved as above, two runs:
+
+| | v3.3.33 | v3.3.35 |
+|---|---|---|
+| Turkey `bbox` | 2.1-2.7 ms | 1.6-2.2 ms |
+| Germany `bbox` | 10-12 ms | 9.4-11 ms |
+| Europe `bbox` | 27-28 ms | 23 ms |
+| USA `bbox` | 22 ms | 17-19 ms |
+| Japan `bbox` | 1.3-2.2 ms | 1.5-2.1 ms |
+| world `bbox` (walk) | 114-120 ms | 114-116 ms |
+| Turkey `bbox` + JSON | 17-20 ms | 17-18 ms |
+
+The clusters are within ±5% either way; the boxes flagged slower in one
+run were faster in the other. Answers were identical in every case.
+
+Fresh ints in the cells beat ints shared with the dicts by 10-15% on the
+large boxes (Europe 24.8 against 29.3 ms), and an `array` by about as much;
+the ints that lie together in memory sort faster.
+
+**Costs:**
+- The background refresh, replaying 40,000 real packets: median 15-20 ms
+  in v3.3.34, 31 ms now (p95 ~55-74 ms → ~80 ms). Of that, ~4 ms is the
+  list copy; most of the rest is republishing ~22,000 numbers a refresh,
+  from the dense cells touched every time. No request waits for it; v3.3.33
+  rebuilt for 1.8 s.
+- Renumbering: ~0.6-0.9 s in the background thread, about every 50
+  minutes, less than the 15-minute audit.
+- Memory: ~6 MB for the fresh ints, ~2-4 MB for the list.
+
+**Checks:**
+- `check_slim_index` item 1 requires the walk's order exactly again, also
+  for rows set without an index (`_slim_snapshot`). It fails on v3.3.34:
+  same-second stations came in another order.
+- `check_slim_live` reads the grid through the numbers. It requires each
+  cell in the rows' order and no row kept for a station that left.
+  - Items 2 and 6 renumber often (item 8).
+  - Item 6's readers check that every row a box returns lies in the box.
+- 22 deliberate faults were each caught, the nine of v3.3.34 and 13 new: an in-place
+  change not written to its slot, no copy for readers, a moved or pruned
+  row left in the list, the list not stored, renumbering with the old grid,
+  from 1 or with the old cells, numbering from 1, the box answer reversed
+  or unsorted, the snapshot off by one, a cell oldest first.
+  - The two that were missed at first — a pruned row left in the list, the
+    snapshot's numbers — were hidden by renumbering every round and by no
+    test using the snapshot. Item 2 now renumbers every other round, and
+    item 1 also reads through the snapshot.

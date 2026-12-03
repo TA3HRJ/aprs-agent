@@ -16,7 +16,8 @@ What must hold (no network):
   2. over random rounds of packets (new stations, moves across cells, type
      changes), AI notes, prunes and time passing (stations going offline),
      the rows, their order (newest first) and the grid index are what a
-     full build of every row gives; the safety net finds 0 differences
+     full build of every row gives, and each grid cell lists its rows in
+     the rows' own order; the safety net finds 0 differences
   3. a change the queue never heard of is found by the safety net, and the
      full build it triggers puts it right
   4. the queue holds each station once however often it changes, and the
@@ -24,7 +25,10 @@ What must hold (no network):
   5. a failing refresh falls back to the full build and is counted; a
      clock that goes back is counted and rebuilt in full; neither raises
   6. packets, prunes, refreshes and map reads on separate threads at once
-     raise nothing, and the rows end up equal to a full build
+     raise nothing, every row a box read returns lies in the box, and the
+     rows end up equal to a full build
+  8. renumbering the rows (the holes moved rows leave behind) keeps all of
+     the above; items 2 and 6 renumber often
   7. every assignment to a field the map row carries is in a function that
      queues the station (or only runs from one), so no change is missed
      silently; the audit's findings reach the journal
@@ -92,8 +96,9 @@ def ref_rows(db: StationDB, now: float) -> dict:
 def compare(db: StationDB, now: float) -> list[str]:
     """What differs between the published rows and grid and a full build."""
     want = ref_rows(db, now)
-    rows, grid = db._slim_state
+    rows, grid, byseq = db._slim_state
     bad = []
+    place = {id(r): i for i, r in enumerate(rows)}
     got = {r["callsign"]: r for r in rows}
     if len(got) != len(rows):
         bad.append("a callsign appears twice in the rows")
@@ -108,16 +113,22 @@ def compare(db: StationDB, now: float) -> list[str]:
         k = station_db._row_cell(r)
         if k is not None:
             cells.setdefault(k, set()).add(r["callsign"])
-    have = {k: {r["callsign"] for r in v} for k, v in grid.items()}
+    if len(byseq) - byseq.count(None) != len(rows):
+        bad.append("rows by number hold rows that left, or miss some")
+    try:
+        grid = {k: [byseq[i] for i in v] for k, v in grid.items()}
+    except (IndexError, TypeError):
+        return bad + ["the grid holds a number with no row"]
+    have = {k: {r["callsign"] for r in v if r} for k, v in grid.items()}
     if have != cells:
         bad.append("the grid does not hold each row in its cell")
     for k, v in grid.items():
-        s = [r["last_seen"] for r in v]
-        if s != sorted(s, reverse=True):
-            bad.append(f"grid cell {k} is not newest first")
-            break
-        if any(got.get(r["callsign"]) is not r for r in v):
+        if any(r is None or got.get(r["callsign"]) is not r for r in v):
             bad.append(f"grid cell {k} holds a row the list does not")
+            break
+        s = [place[id(r)] for r in v]
+        if s != sorted(s):
+            bad.append(f"grid cell {k} is not in the rows' order")
             break
     return bad
 
@@ -225,7 +236,10 @@ def run(p: list, rng: random.Random, clock: Clock) -> None:
     # 2 ---------------------------------------------------------------
     audits = 0
     states = set()
+    renumber = [False]                                # 8: every other round
+    db._slim_holes_max = lambda rows: 50 if renumber[0] else 10 ** 9
     for rnd in range(60):
+        renumber[0] = rnd % 2 == 1
         for _ in range(rng.randrange(1, 80)):
             clock.t += rng.uniform(0, 2)
             cs = rng.choice(calls) if rng.random() < 0.9 else \
@@ -263,6 +277,10 @@ def run(p: list, rng: random.Random, clock: Clock) -> None:
                  f"on the way: {db.slim_last_error}")
     if not {True, False} <= states:
         p.append("2: the rounds never had both online and offline rows")
+    if db.slim_renumbers < 3:
+        p.append(f"8: the rounds renumbered {db.slim_renumbers} times; "
+                 "item 8 tests nothing")
+    del db._slim_holes_max
 
     # 3 ---------------------------------------------------------------
     r = next(r for r in db._stations.values() if r.lat is not None)
@@ -340,6 +358,7 @@ def concurrent(p: list) -> None:
     for cs in calls:
         db.ingest(line(cs, rng.uniform(-60, 60), rng.uniform(-170, 170)))
     db._slim_all()
+    db._slim_holes_max = lambda rows: 200
     stop = threading.Event()
     errors = []
 
@@ -363,7 +382,10 @@ def concurrent(p: list) -> None:
         s = rng.uniform(-60, 50)
         w = rng.uniform(-170, 150)
         box = (s, w, s + rng.uniform(1, 30), w + rng.uniform(1, 60))
-        db.get_slim(500, box)
+        for r in db.get_slim(0, box)[0]:
+            if not (box[0] <= r["lat"] <= box[2]
+                    and box[1] <= r["lon"] <= box[3]):
+                raise AssertionError(f"{r['callsign']} is outside {box}")
         db.slim_clusters(box, 1.0, 3600)
         db.get_slim(100)
 
@@ -381,6 +403,8 @@ def concurrent(p: list) -> None:
         t.join()
     if errors:
         p.append(f"6: at the same time: {errors[:3]}")
+    if not db.slim_renumbers:
+        p.append("8: the threads never renumbered")
     if db.slim_errors:
         p.append(f"6: {db.slim_errors} refreshes failed: "
                  f"{db.slim_last_error}")

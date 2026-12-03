@@ -16,6 +16,7 @@ import re
 import sqlite3
 import threading
 import time
+from array import array
 from collections import deque
 from pathlib import Path
 from typing import Any, Optional
@@ -1386,8 +1387,12 @@ def _row_cell(row: dict) -> Optional[int]:
     return (math.floor(lat) + 90) * 400 + math.floor(lon) + 180
 
 
-def _row_seen(row: dict) -> int:
-    return row["last_seen"]
+def _cell_tuple(c: dict) -> tuple:
+    """A grid cell as published: its rows' numbers, newest first, as new
+    ints made together. Box reads sort them, and on the server ints lying
+    together in memory sorted 10-15% faster than the ones shared with the
+    cell's dict (F-2026-12-03-07); ~6 MB for the registry."""
+    return tuple(array("i", reversed(c.values())))
 
 
 def _cell_key(lat_deg: int, lon_deg: int) -> int:
@@ -1501,20 +1506,24 @@ class StationDB:
         # per _SLIM_CACHE_TTL; per-request bbox/limit filtering stays cheap
         # list-comprehension work on top of the shared result.
         self._slim_cache: Optional[list[dict[str, Any]]] = None
-        # (rows, 1-degree grid over them), set together (_slim_snapshot)
-        self._slim_state: "Optional[tuple[list, dict]]" = None
+        # (rows, 1-degree grid over them, rows by number), set together
+        # (_slim_snapshot)
+        self._slim_state: "Optional[tuple[list, dict, list]]" = None
         self._slim_cache_ts: float = 0.0
         # How long the last _slim_all() rebuild took; drives the adaptive
         # cache window so the rebuild can never cost more than it saves.
         self._slim_build_s: float = 0.0
         # Kept up to date record by record (F-2026-12-03-06), owned by the
         # thread holding _slim_lock; readers only see what _slim_publish()
-        # hands them. callsign -> row, oldest first; cell -> {callsign: row},
-        # oldest first; callsign -> when its row turns offline, and a heap
-        # of the same.
+        # hands them. callsign -> row, oldest first; callsign -> its row's
+        # number, rising with that order; number -> row (None where a row
+        # left); cell -> {callsign: number}, oldest first; callsign -> when
+        # its row turns offline, and a heap of the same.
         self._slim_q: deque = deque()
         self._slim_lock = threading.Lock()
         self._slim_order: Optional[dict] = None
+        self._slim_seq: dict = {}
+        self._slim_byseq: list = []
         self._slim_cells: dict = {}
         self._slim_flip_at: dict = {}
         self._slim_flips: list = []
@@ -1526,6 +1535,7 @@ class StationDB:
         self.slim_errors = 0
         self.slim_last_error = ""
         self.slim_resorts = 0
+        self.slim_renumbers = 0
         # ── RF propagation link engine (phase 1) ──
         # Per-gate running stats of realised RF link distances (km):
         # gate → [count, ema_mean, ema_var].
@@ -2471,21 +2481,24 @@ class StationDB:
         rows = self._slim_cache
         return rows if rows is not None else self._slim_all()
 
-    def _slim_snapshot(self) -> "tuple[list[dict[str, Any]], dict]":
-        """(rows, index): the rows as _slim_rows() gives them and a 1-degree
-        grid over them, {_cell_key(floor(lat), floor(lon)): (rows,)}, each
-        cell newest first like the rows (F-2026-12-03-05, -06). Rows set
-        without an index (tests do) get one built here."""
+    def _slim_snapshot(self) -> "tuple[list[dict[str, Any]], dict, list]":
+        """(rows, index, byseq): the rows as _slim_rows() gives them, a
+        1-degree grid over them, {_cell_key(floor(lat), floor(lon)):
+        (numbers,)}, and the rows by number. A row's number rises with its
+        place from the oldest row, so each cell, newest first like the rows,
+        holds falling numbers (F-2026-12-03-05, -07). Rows set without an
+        index (tests do) get one built here."""
         rows = self._slim_rows()
         st = self._slim_state
         if st is not None and st[0] is rows:
             return st
+        top = len(rows) - 1
         cells: dict = {}
-        for r in rows:
+        for i, r in enumerate(rows):
             k = _row_cell(r)
             if k is not None:
-                cells.setdefault(k, []).append(r)
-        st = (rows, {k: tuple(v) for k, v in cells.items()})
+                cells.setdefault(k, []).append(top - i)
+        st = (rows, {k: tuple(v) for k, v in cells.items()}, rows[::-1])
         self._slim_state = st
         return st
 
@@ -2499,7 +2512,7 @@ class StationDB:
 
     @staticmethod
     def _bbox_rows(
-        rows: list, grid: dict,
+        rows: list, grid: dict, byseq: list,
         bbox: "tuple[float, float, float, float]",
         cut: Optional[float] = None,
     ) -> "Optional[list[dict[str, Any]]]":
@@ -2532,7 +2545,7 @@ class StationDB:
             held = sum(len(c) for _, _, c in cells if c)
             if held > len(rows) * StationDB._GRID_CUT_SHARE:
                 return None
-        out: list[dict[str, Any]] = []
+        out: list[int] = []
         for cy, cx, lst in cells:
             if not lst:
                 continue
@@ -2540,15 +2553,18 @@ class StationDB:
             if inner and cut is None:
                 out.extend(lst)
                 continue
-            for r in lst:
+            for i in lst:
+                r = byseq[i]
                 if cut is not None and (r.get("last_seen") or 0) < cut:
                     break                       # each cell is newest first
                 if inner or (s <= r["lat"] <= n and w <= r["lon"] <= e):
-                    out.append(r)
-        # Newest first across the cells. Stations heard in the same second
-        # may come in another order than the walk's (F-2026-12-03-06).
-        out.sort(key=_row_seen, reverse=True)
-        return out
+                    out.append(i)
+        # Newest first across the cells, in the rows' own order. The sort is
+        # of the rows' numbers, small ints: sorting by last_seen, an int
+        # past 2**30 that Python compares the slow way, took 3x as long
+        # (F-2026-12-03-07).
+        out.sort()
+        return [byseq[i] for i in reversed(out)]
 
     def slim_mark(self, rec: "StationRecord") -> None:
         """Queue a station for its map row: call it after any change to a
@@ -2608,13 +2624,54 @@ class StationDB:
         else:
             self._slim_flip_at.pop(cs, None)
 
-    def _slim_publish(self, rows: list, grid: dict) -> None:
-        # Rows and their index together, in one assignment, so a reader on
-        # another thread never pairs new rows with an old index. Neither is
-        # changed after this: the next refresh makes new ones.
-        self._slim_state = (rows, grid)
+    def _slim_publish(self, rows: list, grid: dict, byseq: list) -> None:
+        # Rows, their index and the rows by number together, in one
+        # assignment, so a reader on another thread never pairs new rows
+        # with an old index. None of them is changed after this: the next
+        # refresh makes new ones.
+        self._slim_state = (rows, grid, byseq)
         self._slim_cache = rows
         self._slim_version += 1
+
+    def _slim_number(self, order: dict) -> dict:
+        """Number the rows of `order` from 0, oldest first, and index them
+        by cell: sets _slim_seq, _slim_byseq and _slim_cells, and returns
+        the grid to publish. Runs with every full build, and when the
+        numbers left by moved rows outnumber the rows (_slim_update)."""
+        seqof: dict = {}
+        cells: dict = {}
+        for i, (cs, row) in enumerate(order.items()):
+            seqof[cs] = i
+            k = _row_cell(row)
+            if k is not None:
+                c = cells.get(k)
+                if c is None:
+                    cells[k] = {cs: i}
+                else:
+                    c[cs] = i
+        self._slim_seq = seqof
+        self._slim_byseq = list(order.values())
+        self._slim_cells = cells
+        return {k: _cell_tuple(c) for k, c in cells.items()}
+
+    def _slim_renumber(self) -> dict:
+        """_slim_number() without reading the rows: the cells keep their
+        stations and their order, only the numbers close up. Returns the
+        grid to publish."""
+        order = self._slim_order
+        seqof = dict(zip(order, range(len(order))))
+        cells = {k: {cs: seqof[cs] for cs in c}
+                 for k, c in self._slim_cells.items()}
+        self._slim_seq = seqof
+        self._slim_byseq = list(order.values())
+        self._slim_cells = cells
+        return {k: _cell_tuple(c) for k, c in cells.items()}
+
+    def _slim_holes_max(self, rows: int) -> int:
+        """Each moved row leaves a hole in _slim_byseq; past this many,
+        _slim_update renumbers: a pass over the kept rows, none rebuilt,
+        about once per registry's worth of moves (~50 min on the server)."""
+        return rows + 4096
 
     def _slim_full(self, now: float) -> None:
         """Every row built anew, and the structures that keep them: at
@@ -2630,27 +2687,18 @@ class StationDB:
                       key=lambda r: r.last_seen or 0, reverse=True)
         rows = [self._slim_row(r, now) for r in recs]
         order: dict = {}
-        cells: dict = {}
         self._slim_flip_at = {}
         for r, row in zip(reversed(recs), reversed(rows)):     # oldest first
             cs = r.callsign
             order[cs] = row
-            k = _row_cell(row)
-            if k is not None:
-                c = cells.get(k)
-                if c is None:
-                    cells[k] = {cs: row}
-                else:
-                    c[cs] = row
             if row.get("online"):
                 self._slim_flip_at[cs] = r.last_seen + OFFLINE_THRESHOLD.get(
                     r.station_type, 4 * 3600)
         self._slim_flips = [(t, cs) for cs, t in self._slim_flip_at.items()]
         heapq.heapify(self._slim_flips)
         self._slim_order = order
-        self._slim_cells = cells
-        self._slim_publish(rows, {k: tuple(reversed(c.values()))
-                                  for k, c in cells.items()})
+        grid = self._slim_number(order)
+        self._slim_publish(rows, grid, self._slim_byseq)
 
     def _slim_update(self, now: float) -> bool:
         """Rebuild the rows of the queued stations and of those whose
@@ -2659,6 +2707,7 @@ class StationDB:
         went back): the caller then builds in full."""
         order = self._slim_order
         cells = self._slim_cells
+        seqof = self._slim_seq
         flip_at = self._slim_flip_at
         heap = self._slim_flips
         todo: dict = {}
@@ -2682,6 +2731,8 @@ class StationDB:
             heapq.heapify(heap)
         if not todo:
             return False
+        # A copy: readers keep the list they were handed, unchanged.
+        byseq = list(self._slim_byseq)
         touched: set = set()
         resort: set = set()
         moved = []
@@ -2692,6 +2743,7 @@ class StationDB:
             if rec is None:                          # pruned
                 if old is not None:
                     del order[cs]
+                    byseq[seqof.pop(cs)] = None
                     k = _row_cell(old)
                     if k is not None:
                         c = cells[k]
@@ -2711,8 +2763,12 @@ class StationDB:
                 moved.append((rec.last_seen, cs, row, old))
                 continue
             order[cs] = row                          # keeps its place
+            seq = seqof[cs]                          # and its number
+            byseq[seq] = row
             ko, kn = _row_cell(old), _row_cell(row)
-            if ko is not None and ko != kn:
+            if ko == kn:
+                continue                             # the cell holds numbers
+            if ko is not None:
                 c = cells[ko]
                 del c[cs]
                 if not c:
@@ -2721,11 +2777,10 @@ class StationDB:
             if kn is not None:
                 c = cells.get(kn)
                 if c is None:
-                    cells[kn] = {cs: row}
+                    cells[kn] = {cs: seq}
                 else:
-                    c[cs] = row
-                    if ko != kn:
-                        resort.add(kn)          # placed by when it was heard
+                    c[cs] = seq
+                    resort.add(kn)              # placed by its number
                 touched.add(kn)
         if moved:
             moved.sort(key=lambda m: (m[0], m[1]))
@@ -2736,6 +2791,12 @@ class StationDB:
                         raise _SlimResort()
                     break
             for _, cs, row, old in moved:
+                s0 = seqof.get(cs)
+                if s0 is not None:
+                    byseq[s0] = None
+                seq = len(byseq)
+                byseq.append(row)
+                seqof[cs] = seq
                 order.pop(cs, None)
                 order[cs] = row                      # newest end
                 ko, kn = (_row_cell(old) if old is not None else None,
@@ -2749,26 +2810,31 @@ class StationDB:
                 if kn is not None:
                     c = cells.get(kn)
                     if c is None:
-                        cells[kn] = {cs: row}
+                        cells[kn] = {cs: seq}
                     else:
                         c.pop(cs, None)
-                        c[cs] = row
+                        c[cs] = seq
                     touched.add(kn)
         for k in resort:
             c = cells.get(k)
             if c:
-                cells[k] = dict(sorted(c.items(),
-                                       key=lambda kv: kv[1]["last_seen"]))
+                cells[k] = dict(sorted(c.items(), key=lambda kv: kv[1]))
         if not changed:
             return False
-        grid = dict(self._slim_state[1]) if self._slim_state else {}
-        for k in touched:
-            c = cells.get(k)
-            if c:
-                grid[k] = tuple(reversed(c.values()))
-            else:
-                grid.pop(k, None)
-        self._slim_publish(list(reversed(order.values())), grid)
+        if len(byseq) - len(order) > self._slim_holes_max(len(order)):
+            self.slim_renumbers += 1
+            grid = self._slim_renumber()
+            byseq = self._slim_byseq
+        else:
+            self._slim_byseq = byseq
+            grid = dict(self._slim_state[1]) if self._slim_state else {}
+            for k in touched:
+                c = cells.get(k)
+                if c:
+                    grid[k] = _cell_tuple(c)
+                else:
+                    grid.pop(k, None)
+        self._slim_publish(list(reversed(order.values())), grid, byseq)
         return True
 
     def _slim_audit(self, now: float) -> int:
@@ -2779,6 +2845,8 @@ class StationDB:
         recs = list(self._stations.values())
         want = {r.callsign: self._slim_row(r, now) for r in recs}
         order = self._slim_order or {}
+        seqof = self._slim_seq
+        byseq = self._slim_byseq
         bad = [cs for cs, row in want.items() if order.get(cs) != row]
         bad += [cs for cs in order if cs not in want]
         prev = None
@@ -2787,12 +2855,27 @@ class StationDB:
                 bad.append(row["callsign"] + " (order)")
                 break
             prev = row["last_seen"]
+        last = -1
+        for cs, row in order.items():
+            s = seqof.get(cs)
+            if (s is None or s <= last or s >= len(byseq)
+                    or byseq[s] is not row):
+                bad.append(cs + " (number)")
+                break
+            last = s
+        if (len(seqof) != len(order)
+                or len(byseq) - byseq.count(None) != len(order)):
+            bad.append("(number count)")
         held = 0
         for k, c in self._slim_cells.items():
             held += len(c)
-            for cs, row in c.items():
-                if order.get(cs) is not row or _row_cell(row) != k:
+            last = -1
+            for cs, s in c.items():
+                row = order.get(cs)
+                if (row is None or seqof.get(cs) != s or s <= last
+                        or _row_cell(row) != k):
                     bad.append(cs + " (cell)")
+                last = s
         if held != sum(1 for row in order.values()
                        if _row_cell(row) is not None):
             bad.append("(cell count)")
@@ -2873,8 +2956,8 @@ class StationDB:
             # A station with no position has no "lat" key at all (v3.2.29
             # dropped empty values) and is simply not in the grid; reading
             # it with [] once answered every bbox request with 500 for a day.
-            rows, grid = self._slim_snapshot()
-            found = self._bbox_rows(rows, grid, bbox)
+            rows, grid, byseq = self._slim_snapshot()
+            found = self._bbox_rows(rows, grid, byseq, bbox)
             if found is None:
                 s, w, n, e = bbox
                 found = [r for r in rows
@@ -2916,8 +2999,8 @@ class StationDB:
         # grid cells the box touches, or, where that is not cheaper, the
         # walk of every row as before (F-2026-12-03-05). The tests below
         # are the walk's; the cells' rows pass them all.
-        rows, grid = self._slim_snapshot()
-        found = self._bbox_rows(rows, grid, bbox, cut)
+        rows, grid, byseq = self._slim_snapshot()
+        found = self._bbox_rows(rows, grid, byseq, bbox, cut)
         s, w, n, e = bbox
         for r in (rows if found is None else found):
             if (r.get("last_seen") or 0) < cut:

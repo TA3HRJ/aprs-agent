@@ -11,10 +11,10 @@ What must hold (no network):
 
   1. get_slim(limit, bbox) and slim_clusters(bbox, cell, max_age) give the
      same answer as the old walk of every row on random registries and
-     boxes: the same rows, newest first, the same count, the same badges.
-     Stations heard in the same second may come in another order (since
-     v3.3.34, F-2026-12-03-06), so the order is compared by last_seen.
-     The boxes: edges at whole degrees, the poles and the
+     boxes, through the index built with the rows and through the one
+     built for rows set without it: the same rows, newest first, the same count, the same badges.
+     Since v3.3.35 the order is the rows' own, stations heard in the same
+     second included (F-2026-12-03-07). The boxes: edges at whole degrees, the poles and the
      antimeridian, a box with west > east, a box the size of the world,
      NaN and infinite bounds, stations without a position
   2. a box holding a small share of the stations does not iterate the rows
@@ -128,16 +128,8 @@ def boxes(rng: random.Random):
 
 def same_slim(got, want) -> bool:
     (g, gt), (w, wt) = got, want
-    if gt != wt or len(g) != len(w):
-        return False
-    if [r["last_seen"] for r in g] != [r["last_seen"] for r in w]:
-        return False
-    if len(w) == wt:                    # all of them: the same rows
-        key = lambda r: r["callsign"]   # noqa: E731
-        return sorted(g, key=key) == sorted(w, key=key)
-    # Capped: rows of the walk's answer, up to ties at the cap
-    full = {r["callsign"]: r for r in old_get_slim(ROWS, 0, BOX)[0]}
-    return all(full.get(r["callsign"]) == r for r in g)
+    return gt == wt and len(g) == len(w) and all(
+        a is b for a, b in zip(g, w))
 
 
 def same_clusters(got, want) -> bool:
@@ -150,10 +142,6 @@ def same_clusters(got, want) -> bool:
                       else "%d %.4f %.4f" % (b["n"], b["lat"], b["lon"])
                       for b in bs)
     return canon(g) == canon(w)
-
-
-ROWS: list = []
-BOX: tuple = ()
 
 
 class NoWalk(list):
@@ -171,18 +159,19 @@ def main() -> int:
 
     # 1 ---------------------------------------------------------------
     bad = 0
-    global ROWS, BOX
-    ROWS = rows
+    fb = StationDB()                    # rows set without an index
+    fb._slim_cache = list(rows)
+    fb._slim_cache_ts = time.time()
     for bbox in boxes(rng):
-        BOX = bbox
-        for limit in (0, 50):
-            got = db.get_slim(limit, bbox)
+        for limit, d in ((0, db), (50, db), (0, fb), (50, fb)):
+            got = d.get_slim(limit, bbox)
             want = old_get_slim(rows, limit, bbox)
             if not same_slim(got, want):
                 bad += 1
                 if bad <= 3:
-                    p.append(f"1: get_slim({limit}, {bbox}) differs: "
-                             f"{got[1]} rows, the walk gives {want[1]}")
+                    how = ("in another order" if got[1] == want[1]
+                           else f"{got[1]} rows, the walk gives {want[1]}")
+                    p.append(f"1: get_slim({limit}, {bbox}) differs: {how}")
         for cell, age in ((1.0, 86400), (0.25, 3600), (5.0, 3 * 86400)):
             cut = now - age
             got = db.slim_clusters(bbox, cell, age)
@@ -201,8 +190,8 @@ def main() -> int:
     guarded = NoWalk(rows)
     db._slim_cache = guarded
     grid = getattr(db, "_slim_state", None)
-    if isinstance(grid, tuple) and len(grid) == 2:
-        db._slim_state = (guarded, grid[1])
+    if isinstance(grid, tuple) and len(grid) >= 2:
+        db._slim_state = (guarded,) + grid[1:]
     try:
         got, total = db.get_slim(3000, (36, 26, 42, 45))
         if total == 0:
