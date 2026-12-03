@@ -9425,3 +9425,21 @@ the rows at all. It fails on v3.3.31 ("a Turkey-sized box walks every row").
 `check_slim_rebuild` item 3 now follows the bbox reads through
 `_slim_snapshot()` to `_slim_rows()`. It fails if `_slim_snapshot` calls
 `_slim_all()`.
+
+**On the server, v3.3.32 deployed 09:59 CET.** Warm probe 10:06-10:10,
+three map requests every 2 s, 297 answers.
+
+| request | p50 | p95 | max |
+|---|---|---|---|
+| Turkey `bbox` | 38 ms | 206 ms | 0.43 s |
+| Turkey clusters | 15 ms | 404 ms | 0.60 s |
+| Europe clusters | 143 ms | 623 ms | 1.31 s |
+
+- 2 answers were over 1 s, both Europe clusters. v3.3.30 had 11 of 312,
+  mostly the Turkey `bbox`.
+- An earlier probe from 10:01 had one 4.85 s answer, a Turkey `bbox`. Its
+  time was not logged. That probe began as the first prune was due, two
+  minutes after start. That is likely the cause, but it is not shown.
+- What remains is the Europe clusters view. With a 24 h cut, the cells
+  visit about as many rows as the old walk did. Its tail comes from the
+  rebuild competing with it for the GIL, not from the filter.
