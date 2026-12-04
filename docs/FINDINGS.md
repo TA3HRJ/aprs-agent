@@ -9833,3 +9833,9 @@ one thread.
 **Checks:** `check_slim_live` item 11 (10 of 10 full builds on v3.3.37, none
 now) and `check_slim_rebuild` item 5 (a station heard with no request made is on
 the map). Both fail on v3.3.37.
+
+**Live, v3.3.38** (deployed 5 December 00:09): after four minutes without a map
+request, the first answer took 42 ms, newest station heard 14 s before. Then
+three requests every 2 s for five minutes: 4 of 375 answers over 0.5 s, all
+Europe clusters (v3.3.37 before it: 12 of 303, part of it with a WebSDR
+listener). First audit, 00:23:06: 0 differences; no fallback to a full build.
