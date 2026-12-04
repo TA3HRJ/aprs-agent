@@ -22,6 +22,8 @@ What must hold (no network):
   4. the app's startup builds the rows in the background, so the first
      map request after a start does not wait for the whole first build:
      5.6 s on the server for v3.3.35 (F-2026-12-03-08)
+  5. the rows stay fresh with nobody looking at the map: the first visitor
+     after a quiet day got a 27-hour-old one (F-2026-12-04-01)
 
 Usage:  python tools/check_slim_rebuild.py
 Exit code 1 on failure.
@@ -162,10 +164,32 @@ def main() -> int:
 
     # 4 ---------------------------------------------------------------
     src = inspect.getsource(web_gui.on_startup)
-    if not re.search(r"create_task\(\s*_slim_ready\(\s*mgr\._station_db\s*\)",
+    if not re.search(r"keep_running\([^)]*_slim_keep_fresh\(\s*mgr\._station_db",
                      src):
         p.append("4: startup does not build the map rows; the first map "
                  "request after a start waits for the first build")
+
+    # 5 ---------------------------------------------------------------
+    keep = getattr(web_gui, "_slim_keep_fresh", None)
+    if keep is None:
+        p.append("5: nothing refreshes the map rows unless someone looks")
+    else:
+        db = sample_db()
+        db._SLIM_CACHE_TTL = 0.05
+        web_gui._SLIM_KEEP_S = 0.1
+        web_gui._slim_lock = web_gui._slim_refresh = None
+
+        async def idle() -> None:
+            task = asyncio.create_task(keep(db))
+            await asyncio.sleep(0.5)
+            db.ingest("TA1NEW>APRS,TCPIP*,qAC,T2TEST:!3900.00N/03300.00E>")
+            await asyncio.sleep(1.0)                # no request in between
+            task.cancel()
+            if not any(r["callsign"] == "TA1NEW" for r in db._slim_cache or []):
+                p.append("5: a station heard while nobody looked at the map "
+                         "is not on it")
+
+        asyncio.run(idle())
 
     for x in p:
         print("  FAIL", x)

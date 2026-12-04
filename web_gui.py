@@ -288,8 +288,7 @@ def _slim_report(db: "StationDB") -> None:
              f"incremental refresh failed, rebuilt in full: "
              f"{db.slim_last_error}"),
             ("resorts", db.slim_resorts,
-             f"a row came in older than the newest kept one, rebuilt in "
-             f"full: {getattr(db, 'slim_last_resort', '')}")):
+             f"rows out of order, rebuilt in full: {db.slim_last_resort}")):
         if n and n != _slim_said.get(key) and (
                 n == 1 or str(n).strip("0") == "1"):
             _slim_said[key] = n
@@ -312,6 +311,21 @@ async def _slim_ready(db: "StationDB") -> None:
     if db.slim_stale() and (_slim_refresh is None or _slim_refresh.done()):
         _slim_refresh = asyncio.create_task(_slim_rebuild(db))
         _slim_refresh.add_done_callback(_slim_refresh_done)
+
+
+_SLIM_KEEP_S = 15.0
+
+
+async def _slim_keep_fresh(db: "StationDB") -> None:
+    """Refresh the map's rows whether or not anyone looks at the map.
+
+    Requests are answered from the rows there are. With refreshes started
+    only by requests, the first visitor after a quiet day got a 27-hour-old
+    map (F-2026-12-04-01). The first turn also builds the rows at startup, so
+    the first request does not wait for that (F-2026-12-03-08)."""
+    while True:
+        await _slim_ready(db)
+        await asyncio.sleep(_SLIM_KEEP_S)
 
 
 def _slim_refresh_done(task: "asyncio.Task") -> None:
@@ -5792,7 +5806,9 @@ async def on_startup(app: web.Application) -> None:
     # The map's station rows likewise: the first map request after a start
     # waited for their first full build, 5.6 s on the server (F-2026-12-03-08).
     # A request that comes while this runs waits only for the rest of it.
-    app["slim_warm_task"] = asyncio.create_task(_slim_ready(mgr._station_db))
+    # And they are kept fresh from then on.
+    app["slim_warm_task"] = mgr.keep_running(
+        "map rows", lambda: _slim_keep_fresh(mgr._station_db))
     # Optional read-only public server on a separate port. A broken config
     # raises ConfigError; the admin app must still come up so the operator
     # can see the error and fix the file.

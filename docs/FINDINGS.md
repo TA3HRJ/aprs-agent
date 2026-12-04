@@ -9707,6 +9707,9 @@ the ints that lie together in memory sort faster.
   kernel. The interleaved A/B above, in one process, stays the measure.
 - 16:01:17 brought the first live audit and a full rebuild (F-2026-12-03-09).
 
+**Correction (F-2026-12-04-01):** the OpenWebRX stream was not shown to be
+the cause. The CPU was 70% idle at the time.
+
 ## F-2026-12-03-08 — the first map request after a start waited for the whole first build
 
 **Source:** F-2026-12-03-05 recorded one answer over 3 s two to three
@@ -9779,6 +9782,8 @@ in the line.
 **Fix, v3.3.37:** the audit keeps `(callsign, what)` pairs and joins them
 only for the journal.
 
+**Correction (F-2026-12-04-01):** explained there, and not rare.
+
 **The fallback at 16:38:45 is not explained.** Packets are parsed inside
 `ingest`, on one thread, with `int(time.time())`, so their times rise in
 ingest order. Since v3.3.37 the journal line names both rows: the one that
@@ -9791,3 +9796,40 @@ audit runs, must count no difference. It fails on v3.3.36.
 
 **Live, v3.3.37:** deployed 16:50. The first audit, 17:03:45: `0 differences
 in 227318 rows`. No fallback to a full build up to 17:08.
+
+## F-2026-12-04-01 — the map went stale with no visitors, and a busy map fell back to full builds
+
+**Source:** a live probe on 4 December, 23:50, v3.3.37 up 31 hours. It was
+meant to test whether a WebSDR listener slowed the map.
+
+**1. Stale rows.** The first Turkey `bbox` answered with a newest station
+heard 96,791 s (27 hours) earlier, and so did the one 5 s later. Since v3.3.29
+requests are answered from the rows there are, and only a request started a
+refresh. After a quiet day the first visitor got yesterday's map.
+
+**2. Full builds again.** The journal named the rows this time: `STN192
+1796424658 after STN203-10 1796424665 (10 so far)`, nine of them within the
+first minutes of the probe. A refresh placed stations heard since the last one
+at the newest end, and built everything anew if a kept row was newer. During a
+full build of seconds, packets keep arriving: rows built late carry newer times
+than stations already queued. So the next refresh fell back too, and the next.
+Reproduced with 60 packets/s during a 3 s build: 10 of 10 refreshes fell back.
+The replay in F-2026-12-03-06 could not show it: it fed packets and refreshed on
+one thread.
+
+**Fix, v3.3.38:**
+- A refresh takes the kept rows newer than the oldest moved one, a few seconds'
+  worth, and places them again in order with the moved ones. Over 20,000 of
+  them (`_SLIM_TAIL_MAX`) it still builds in full.
+- A clock that goes back is now detected as such and builds in full: stations
+  turned offline may be online again.
+- `_slim_keep_fresh` refreshes the rows every 15 s, visitors or not. It
+  replaces the one build at startup (F-2026-12-03-08) and runs under
+  `keep_running`.
+
+**Cost:** a refresh (~31 ms, F-2026-12-03-07) every 15 s and the audit every
+15 minutes, also when nobody looks at the map.
+
+**Checks:** `check_slim_live` item 11 (10 of 10 full builds on v3.3.37, none
+now) and `check_slim_rebuild` item 5 (a station heard with no request made is on
+the map). Both fail on v3.3.37.

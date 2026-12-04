@@ -1536,6 +1536,7 @@ class StationDB:
         self.slim_last_error = ""
         self.slim_resorts = 0
         self.slim_last_resort = ""
+        self._slim_now = 0.0            # the time the rows were last made for
         self.slim_renumbers = 0
         # ── RF propagation link engine (phase 1) ──
         # Per-gate running stats of realised RF link distances (km):
@@ -2463,6 +2464,8 @@ class StationDB:
     # The safety net: every this many seconds one full build is compared
     # with the rows kept record by record (F-2026-12-03-06).
     _SLIM_AUDIT_S = 900.0
+    # Kept rows a refresh places again before it builds everything anew
+    _SLIM_TAIL_MAX = 20000
 
     def slim_stale(self) -> bool:
         """True when _slim_all() would rebuild: no rows yet, or the adaptive
@@ -2796,15 +2799,28 @@ class StationDB:
         if moved:
             moved.sort(key=lambda m: (m[0], m[1]))
             moving = {m[1] for m in moved}
+            # A kept row can be newer than a moved one: packets arrive while
+            # rows are being built, and the row built last is the newest.
+            # Those few seconds of rows at the newest end are placed again
+            # together with the moved ones. Building everything anew instead
+            # took seconds, in which the same happened again: every refresh
+            # became a full build (F-2026-12-04-01).
+            oldest = moved[0][0]
+            tail = []
             for cs in reversed(order):
-                if cs not in moving:
-                    if moved[0][2]["last_seen"] < order[cs]["last_seen"]:
-                        # Named, so the journal shows which rows it was
-                        self.slim_last_resort = "%s %d after %s %d" % (
-                            moved[0][1], moved[0][2]["last_seen"],
-                            cs, order[cs]["last_seen"])
-                        raise _SlimResort()
+                if cs in moving:
+                    continue
+                row = order[cs]
+                if row["last_seen"] <= oldest:
                     break
+                tail.append((row["last_seen"], cs, row, row))
+                if len(tail) > self._SLIM_TAIL_MAX:  # the clock went far back
+                    self.slim_last_resort = "%s heard %d, after %s %d" % (
+                        moved[0][1], oldest, tail[0][1], tail[0][0])
+                    raise _SlimResort()
+            if tail:
+                moved += tail
+                moved.sort(key=lambda m: (m[0], m[1]))
             for _, cs, row, old in moved:
                 s0 = seqof.get(cs)
                 if s0 is not None:
@@ -2939,6 +2955,13 @@ class StationDB:
                 return self._slim_cache
             t0 = now = time.time()
             full = self._slim_cache is None or self._slim_order is None
+            if not full and now < self._slim_now - 1:
+                # Rows already turned offline may be online again.
+                self.slim_last_resort = "the clock went back %d s" % (
+                    self._slim_now - now)
+                self.slim_resorts += 1
+                full = True
+            self._slim_now = now
             if not full:
                 try:
                     self._slim_update(now)

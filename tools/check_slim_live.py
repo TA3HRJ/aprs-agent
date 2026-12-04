@@ -38,6 +38,8 @@ What must hold (no network):
   10. a station whose name holds a space (objects, "HB9QAA A") changed
      while the safety net runs is skipped like any other, not counted as
      a difference (live 2026-12-03, F-2026-12-03-10)
+  11. packets that keep arriving while rows are built do not turn the next
+     refreshes into full builds (live 2026-12-04, F-2026-12-04-01)
 
 Usage:  python tools/check_slim_live.py
 Exit code 1 on failure.
@@ -164,6 +166,7 @@ def main() -> int:
         station_db.time = packet_parser.time = clock
         try:
             run(p, rng, clock)
+            busy(p, clock)
         finally:
             station_db.time, packet_parser.time = saved
         concurrent(p)
@@ -389,6 +392,44 @@ def run(p: list, rng: random.Random, clock: Clock) -> None:
     if db.slim_resorts != resorts + 1:
         p.append("5: a row out of order was not rebuilt in full")
     p += [f"5: after the clock went back: {b}" for b in compare(db, clock.t)]
+
+
+def busy(p: list, clock: Clock) -> None:
+    """11: 60 packets a second during a 3 s build, then ten refreshes."""
+    rng = random.Random(11)
+    db = StationDB()
+    db._SLIM_AUDIT_S = float("inf")
+    calls = [f"TC{i:05d}" for i in range(3000)]
+
+    def hear(n):
+        for _ in range(n):
+            db.ingest(line(rng.choice(calls), rng.uniform(36, 42),
+                           rng.uniform(26, 45)))
+    for cs in calls:
+        clock.t += 0.1
+        db.ingest(line(cs, 39.0, 33.0))
+    real_row = db._slim_row
+    built = [0]
+
+    def slow(r, now):
+        built[0] += 1
+        if built[0] % 50 == 0:
+            clock.t += 0.05
+            hear(3)
+        return real_row(r, now)
+    db._slim_row = slow
+    refresh(db)
+    for _ in range(10):
+        clock.t += 5
+        hear(300)
+        refresh(db)
+    if db.slim_resorts or db.slim_errors:
+        p.append(f"11: {db.slim_resorts} of 10 refreshes on a busy feed were "
+                 f"full builds ({db.slim_errors} errors)")
+    del db._slim_row
+    clock.t += 1
+    refresh(db)
+    p += [f"11: on a busy feed: {b}" for b in compare(db, clock.t)]
 
 
 def concurrent(p: list) -> None:
