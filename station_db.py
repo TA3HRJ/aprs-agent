@@ -580,7 +580,50 @@ def record_hazards(path: str, rows: list[dict[str, Any]]) -> int:
 # filter of "*" with the world feed on would otherwise store 48,000 rows a
 # day — measured on the live feed, 2026-09-01. Fourteen days bounds the age;
 # this bounds the size whatever the filter says.
-_MSG_HISTORY_MAX_ROWS = 20000
+#
+# 20,000 until v3.3.44. Measured 2026-12-05 (F-2026-12-05-08): the cap held
+# 1.99 days, because a net's check-ins are copied to every member - 18,230
+# rows in twelve hours of APRS Thursday, one check-in to 302 stations - and
+# each Thursday evicted the week. With each fan-out stored once (below) the
+# same 20,000 rows are ~2,130, about 1,065 a day: fourteen days is ~15,000.
+# 60,000 leaves room for a bot loop (9,709 rows in a day, F-2026-09-27-01)
+# without the cap deciding the age again. ~80 bytes a row: about 5 MB.
+_MSG_HISTORY_MAX_ROWS = 60000
+
+# A message copied to many stations - a net's check-in to every member, the
+# same text from the same sender to one recipient after another - is one
+# message. Stored once, with `fanout` counting the recipients. Measured on
+# 2026-12-05: collapsing within 600 s, 1,800 s or 3,600 s of the first copy
+# leaves 2,190, 2,131 and 2,093 of 20,000 rows; 1,800 s is taken.
+_MSG_FANOUT_WINDOW_S = 1800
+
+
+def _fold_fanout(con: "sqlite3.Connection") -> int:
+    """Fold the fan-out copies an existing table holds into their first row
+    (the rule record_messages applies on the way in). Returns rows removed."""
+    first: "dict[tuple, tuple[int, int, str]]" = {}
+    drop: "list[int]" = []
+    add: "dict[int, int]" = {}
+    for rowid, ts, d, frm, to, text in con.execute(
+            "SELECT rowid, ts, dir, from_call, to_call, text "
+            "FROM message_history WHERE COALESCE(channel, 'APRS') = 'APRS' "
+            "ORDER BY ts, rowid"):
+        k = (d, frm, text)
+        g = first.get(k)
+        if g and ts - g[1] <= _MSG_FANOUT_WINDOW_S and to != g[2]:
+            drop.append(rowid)
+            add[g[0]] = add.get(g[0], 0) + 1
+            continue
+        if not g or ts - g[1] > _MSG_FANOUT_WINDOW_S:
+            first[k] = (rowid, ts, to)
+    for rowid, k in add.items():
+        con.execute("UPDATE message_history SET fanout = COALESCE(fanout, 1) + ? "
+                    "WHERE rowid = ?", (k, rowid))
+    for i in range(0, len(drop), 500):
+        part = drop[i:i + 500]
+        con.execute("DELETE FROM message_history WHERE rowid IN (%s)"
+                    % ",".join("?" * len(part)), part)
+    return len(drop)
 
 
 def record_messages(path: str, rows: "list[dict[str, Any]]") -> int:
@@ -608,6 +651,7 @@ def record_messages(path: str, rows: "list[dict[str, Any]]") -> int:
             "CREATE TABLE IF NOT EXISTS message_history ("
             "ts INTEGER, dir TEXT, from_call TEXT, to_call TEXT, "
             "text TEXT, msg_id TEXT, channel TEXT, kind TEXT, "
+            "fanout INTEGER DEFAULT 1, "
             "PRIMARY KEY (ts, from_call, to_call, msg_id, text))")
         # The primary key leads with ts, so a lookup by correspondent cannot
         # use it — the same trap silence_history hit and had to be indexed out
@@ -617,13 +661,38 @@ def record_messages(path: str, rows: "list[dict[str, Any]]") -> int:
                     "ON message_history (to_call, ts)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_msg_from_ts "
                     "ON message_history (from_call, ts)")
+        cols = {c[1] for c in con.execute("PRAGMA table_info(message_history)")}
+        if "fanout" not in cols:
+            # A table from before v3.3.44: add the column and fold the
+            # fan-out copies it already holds, once
+            con.execute("ALTER TABLE message_history "
+                        "ADD COLUMN fanout INTEGER DEFAULT 1")
+            _fold_fanout(con)
         n = 0
         for r in rows:
+            ts = int(r.get("ts") or time.time())
+            frm = (r.get("from") or "").upper()
+            to = (r.get("to") or "").upper()
+            text = r.get("text", "")
+            d = r.get("dir", "")
+            if (r.get("channel") or "APRS") == "APRS":
+                # the same text from the same sender to another recipient,
+                # within the window of its first copy: one more recipient
+                hit = con.execute(
+                    "SELECT rowid, to_call FROM message_history "
+                    "WHERE from_call = ? AND ts BETWEEN ? AND ? AND dir = ? "
+                    "AND text = ? AND channel = 'APRS' ORDER BY ts LIMIT 1",
+                    (frm, ts - _MSG_FANOUT_WINDOW_S, ts, d, text)).fetchone()
+                if hit and hit[1] != to:
+                    con.execute("UPDATE message_history SET fanout = "
+                                "COALESCE(fanout, 1) + 1 WHERE rowid = ?",
+                                (hit[0],))
+                    continue
             cur = con.execute(
-                "INSERT OR IGNORE INTO message_history VALUES (?,?,?,?,?,?,?,?)",
-                (int(r.get("ts") or time.time()), r.get("dir", ""),
-                 (r.get("from") or "").upper(), (r.get("to") or "").upper(),
-                 r.get("text", ""), str(r.get("msg_id") or ""),
+                "INSERT OR IGNORE INTO message_history (ts, dir, from_call, "
+                "to_call, text, msg_id, channel, kind, fanout) "
+                "VALUES (?,?,?,?,?,?,?,?,1)",
+                (ts, d, frm, to, text, str(r.get("msg_id") or ""),
                  r.get("channel", ""), r.get("kind", "")))
             n += cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
         con.execute("DELETE FROM message_history WHERE ts < ?",
@@ -650,7 +719,8 @@ def record_messages(path: str, rows: "list[dict[str, Any]]") -> int:
 
 def read_messages(path: str, limit: int = 1000,
                   channel: "Optional[str]" = None,
-                  services: bool = False) -> "list[dict[str, Any]]":
+                  services: bool = False,
+                  since: "Optional[int]" = None) -> "list[dict[str, Any]]":
     """The kept messages, oldest first so the panel can append as it does live.
 
     `channel` reads one channel on its own. Without it the newest rows win,
@@ -662,20 +732,31 @@ def read_messages(path: str, limit: int = 1000,
     `services` reads every channel but APRS: what reached the service's own
     names (DMWGPT and the bridge aliases) and what they sent. Every alias is
     labelled whether its bridge is on or not (_build_channel_map).
+
+    `since` reads only rows at or after that time, for a view that already
+    holds the rest and asks for what is new.
     """
     try:
         con = _connect(path, readonly=True)
     except sqlite3.Error:
         return []
     try:
-        sql = ("SELECT ts, dir, from_call, to_call, text, msg_id, channel, kind "
+        cols = {c[1] for c in con.execute("PRAGMA table_info(message_history)")}
+        sql = ("SELECT ts, dir, from_call, to_call, text, msg_id, channel, kind, "
+               + ("fanout " if "fanout" in cols else "1 ") +
                "FROM message_history ")
         args: "list[Any]" = []
+        where = []
         if channel:
-            sql += "WHERE channel = ? "
+            where.append("channel = ?")
             args.append(channel)
         elif services:
-            sql += "WHERE COALESCE(channel, 'APRS') != 'APRS' "
+            where.append("COALESCE(channel, 'APRS') != 'APRS'")
+        if since:
+            where.append("ts >= ?")
+            args.append(int(since))
+        if where:
+            sql += "WHERE " + " AND ".join(where) + " "
         sql += "ORDER BY ts DESC LIMIT ?"
         args.append(int(limit))
         rows = con.execute(sql, args).fetchall()
@@ -685,6 +766,9 @@ def read_messages(path: str, limit: int = 1000,
         con.close()
     out = [{"ts": r[0], "dir": r[1], "from": r[2], "to": r[3], "text": r[4],
             "msg_id": r[5], "channel": r[6], "kind": r[7]} for r in rows]
+    for o, r in zip(out, rows):
+        if r[8] and r[8] > 1:
+            o["fanout"] = r[8]
     out.reverse()
     return out
 

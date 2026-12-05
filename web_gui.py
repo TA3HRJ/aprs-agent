@@ -5462,13 +5462,42 @@ async def get_prop_history(request: web.Request) -> web.Response:
     return web.json_response({"links": links})
 
 
+# Fourteen days of the kept view in one read: ~15,000 rows after fan-out
+# folding (F-2026-12-05-08). Until v3.3.44 the page asked for 2,000, about
+# 36 hours, under a label that said fourteen days.
+_KEPT_READ_MAX = 20000
+
+
+def _kept_query(request: web.Request) -> "tuple[int, Optional[int]]":
+    """(limit, since) of a kept read; `since` asks only for what is new."""
+    try:
+        limit = max(1, min(_KEPT_READ_MAX, int(request.query.get("limit", 1000))))
+    except (TypeError, ValueError):
+        limit = 1000
+    try:
+        since = int(request.query.get("since") or 0) or None
+    except (TypeError, ValueError):
+        since = None
+    return limit, since
+
+
+def _json_gz(request: web.Request, data: dict) -> web.Response:
+    """A JSON response compressed when the client takes it: fourteen days of
+    messages is ~2 MB of JSON and a fifth of that gzipped."""
+    resp = web.json_response(data)
+    if "gzip" in request.headers.get("Accept-Encoding", ""):
+        resp.enable_compression()
+    return resp
+
+
 async def _read_kept(mgr: "AgentManager", limit: int, channel: Optional[str],
-                     services: bool = False) -> list:
+                     services: bool = False,
+                     since: Optional[int] = None) -> list:
     """The stored message history plus the batch still waiting for the next
     persistence tick, oldest first."""
     msgs = await asyncio.get_event_loop().run_in_executor(
         None, station_db_module.read_messages, mgr._sta_db_path, limit,
-        channel, services)
+        channel, services, since)
     # A row's channel is the label its alias had when it was stored. An alias
     # dropped since keeps the old label for the rest of the 14 days: `EMAIL`,
     # the public APRS e-mail service's address, was this install's e-mail
@@ -5501,6 +5530,8 @@ async def _read_kept(mgr: "AgentManager", limit: int, channel: Optional[str],
             continue
         if services and (m.get("channel") or "APRS") == "APRS":
             continue
+        if since and (m.get("ts") or 0) < since:
+            continue
         if (m.get("ts"), (m.get("from") or "").upper(),
                 (m.get("to") or "").upper(), m.get("text")) not in seen:
             msgs.append(m)
@@ -5522,10 +5553,7 @@ async def get_messages(request: web.Request) -> web.Response:
     """
     mgr: AgentManager = request.app["manager"]
     if request.query.get("kept") in ("1", "true", "yes"):
-        try:
-            limit = max(1, min(5000, int(request.query.get("limit", 1000))))
-        except (TypeError, ValueError):
-            limit = 1000
+        limit, since = _kept_query(request)
         # `channel=AI` reads the gateway's own conversation on its own. Without
         # it the newest rows win and the operator-scope traffic this table also
         # keeps buries it: measured 2026-09-23, the newest 2000 rows carried 29
@@ -5536,8 +5564,8 @@ async def get_messages(request: web.Request) -> web.Response:
         # traffic that buries it in the newest rows
         services = (not channel
                     and request.query.get("services") in ("1", "true", "yes"))
-        msgs = await _read_kept(mgr, limit, channel, services)
-        return web.json_response({"msgs": msgs, "kept": True})
+        msgs = await _read_kept(mgr, limit, channel, services, since)
+        return _json_gz(request, {"msgs": msgs, "kept": True})
     return web.json_response({"msgs": list(mgr._messages)})
 
 
@@ -5624,8 +5652,9 @@ def _optout_calls(mgr: "AgentManager") -> frozenset:
     return calls
 
 
-# Every visitor on a kept view refetches after a push (coalesced to 15 s in
-# the page); one read per query shape per 15 s serves all of them.
+# A visitor opening a kept view reads fourteen days; one read per query
+# shape per 15 s serves all of them. Refreshes ask with `since` and are not
+# cached.
 _PUB_KEPT_TTL = 15.0
 _pub_kept_cache: "dict[tuple, tuple[float, list]]" = {}
 
@@ -5639,20 +5668,21 @@ async def get_public_messages(request: web.Request) -> web.Response:
     if request.query.get("kept") not in ("1", "true", "yes"):
         return web.json_response(
             {"msgs": public_messages(list(mgr._messages), optout)})
-    try:
-        limit = max(1, min(2000, int(request.query.get("limit", 1000))))
-    except (TypeError, ValueError):
-        limit = 1000
+    limit, since = _kept_query(request)
     channel = "AI" if request.query.get("channel") == "AI" else None
-    key = (limit, channel)
-    now = time.monotonic()
-    hit = _pub_kept_cache.get(key)
-    if hit and now - hit[0] < _PUB_KEPT_TTL:
-        msgs = hit[1]
+    if since:
+        # a refresh: small, and its key is per visitor - not cached
+        msgs = await _read_kept(mgr, limit, channel, since=since)
     else:
-        msgs = await _read_kept(mgr, limit, channel)
-        _pub_kept_cache[key] = (now, msgs)
-    return web.json_response({"msgs": public_messages(msgs, optout),
+        key = (limit, channel)
+        now = time.monotonic()
+        hit = _pub_kept_cache.get(key)
+        if hit and now - hit[0] < _PUB_KEPT_TTL:
+            msgs = hit[1]
+        else:
+            msgs = await _read_kept(mgr, limit, channel)
+            _pub_kept_cache[key] = (now, msgs)
+    return _json_gz(request, {"msgs": public_messages(msgs, optout),
                               "kept": True})
 
 

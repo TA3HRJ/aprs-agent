@@ -24,6 +24,9 @@ What must hold (Telegram API and APRS-IS replaced, no network):
  10. links are off unless the operator opens them (allow_links, default
      false): without them a stranger's /bagla links nothing and puts
      nothing on air
+ 11. a linked chat's text with no callsign in front puts nothing on air and
+     the chat is told the form (until v3.3.44 it heard nothing,
+     F-2026-12-05-07)
 
 Usage:  python tools/check_bridge_links.py
 Exit code 1 on failure.
@@ -135,6 +138,14 @@ def main() -> int:
     print(f"  4 stranger -> on air {q.sent}, told {[t[:30] for c, t in sent_tg[n:]]}")
     if q.sent or not any(c == STRANGER and "/bagla" in t for c, t in sent_tg[n:]):
         p.append(f"4: stranger on air {q.sent}")
+
+    q.sent.clear()
+    n = len(sent_tg)
+    tg_msg(ext, AMA_CHAT, "CQ")
+    told = [t for c, t in sent_tg[n:] if c == AMA_CHAT]
+    print(f" 11 no callsign -> on air {q.sent}, told {[t[:30] for t in told]}")
+    if q.sent or not any("TA1ABC" in t and "Not sent" in t for t in told):
+        p.append(f"11: no-prefix text: on air {q.sent}, told {told}")
 
     n = len(sent_tg)
     radio(ext, "TA2XYZ-9", "TA1ABC selam nasilsin")

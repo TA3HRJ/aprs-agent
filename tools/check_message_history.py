@@ -34,6 +34,16 @@ What the stored half must get right:
        /api/messages takes services=1, and the Messages tab's "DMW services"
        view asks for it and keeps the live world feed out of it
 
+  and "fourteen days" is true of the station-filter traffic too
+   11. a message copied to many stations (a net's check-in to every member)
+       is stored once with its recipient count, and a table from before the
+       count is folded the same way; the cap holds fourteen days of it; the
+       view reads fourteen days, refreshes with `since`, and the admin menu
+       has DMWGPT only inside DMW services. 2026-12-05 (F-2026-12-05-08):
+       APRS Thursday's check-ins were 18,230 rows in twelve hours, the
+       20,000-row cap held 1.99 days, and the view read the newest 2,000 -
+       about 36 hours - under a label that said fourteen days
+
 Usage:  python tools/check_message_history.py
 Exit code 1 on failure.
 """
@@ -270,7 +280,7 @@ with tempfile.TemporaryDirectory() as d:
 import inspect                    # noqa: E402
 import web_gui                    # noqa: E402
 _src = inspect.getsource(web_gui.get_messages)
-if 'query.get("services")' not in _src or "channel, services)" not in _src:
+if 'query.get("services")' not in _src or "channel, services" not in _src:
     fail("services", "/api/messages does not take services=1")
 _page = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
 if 'value="svc"' not in _page or "services=1" not in _page:
@@ -281,6 +291,99 @@ elif ("const kept=msgSrc()==='kept'||msgSrc()==='svc';" not in _page
     fail("services", "the live world feed is appended to the DMW services view")
 else:
     ok("the Messages tab's DMW services view asks for it, without the feed")
+
+# ── 11: fourteen days, for real ───────────────────────────────────────
+import re                         # noqa: E402
+import sqlite3                    # noqa: E402
+with tempfile.TemporaryDirectory() as d:
+    path = str(Path(d) / "n.db")
+    base = int(time.time()) - 7200
+    net = [{"ts": base + i, "dir": "rx", "from": "TA1ABC-9",
+            "to": "TA%dXYZ%d" % (i % 9 + 1, i),
+            "text": "N:HOTG TURKIYE 73", "msg_id": str(i), "channel": "APRS",
+            "kind": "msg"} for i in range(200)]
+    later = [dict(net[0], ts=base + 4000, msg_id="x")]          # next check-in
+    other = [dict(net[0], text="something else", msg_id="y")]  # its own message
+    retry = [dict(net[0], ts=base + 30, msg_id="r")]           # same recipient
+    ai = [{"ts": base + i, "dir": "tx", "from": "DMWGPT", "to": "TA%dQQ" % i,
+           "text": "same answer", "msg_id": str(i), "channel": "AI",
+           "kind": "msg"} for i in range(3)]
+    sdb.record_messages(path, net[:120])
+    sdb.record_messages(path, net[120:] + later + other + retry + ai)
+    con = sqlite3.connect(path)
+    cols = {c[1] for c in con.execute("PRAGMA table_info(message_history)")}
+    rows = (con.execute("SELECT text, fanout FROM message_history "
+                        "WHERE channel = 'APRS' ORDER BY ts").fetchall()
+            if "fanout" in cols else None)
+    nai = con.execute("SELECT COUNT(*) FROM message_history "
+                      "WHERE channel = 'AI'").fetchone()[0]
+    con.close()
+    want = [("N:HOTG TURKIYE 73", 200), ("something else", 1),
+            ("N:HOTG TURKIYE 73", 1), ("N:HOTG TURKIYE 73", 1)]
+    if rows is None:
+        fail("fan-out", "message_history has no fanout column")
+    elif sorted(rows) != sorted(want) or nai != 3:
+        fail("fan-out", f"stored {rows} + {nai} AI, want {want} + 3 AI")
+    else:
+        ok("a check-in copied to 200 stations is one row (fanout 200); "
+           "the next check-in, a retry and another text are their own")
+    got = sdb.read_messages(path, limit=100)
+    if not any(m.get("fanout") == 200 for m in got):
+        fail("fan-out", "read_messages does not return the count")
+    try:
+        new = sdb.read_messages(path, limit=100, since=base + 3000)
+    except TypeError:
+        new = None
+    if new is None or [m["msg_id"] for m in new] != ["x"]:
+        fail("since", "read_messages(since=) gave "
+             f"{new and [m['msg_id'] for m in new]}")
+    else:
+        ok("read_messages(since=) gives only what is newer")
+
+with tempfile.TemporaryDirectory() as d:
+    # a table as v3.3.43 left it: no count column, the copies all there
+    path = str(Path(d) / "old.db")
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE message_history (ts INTEGER, dir TEXT, "
+                "from_call TEXT, to_call TEXT, text TEXT, msg_id TEXT, "
+                "channel TEXT, kind TEXT, "
+                "PRIMARY KEY (ts, from_call, to_call, msg_id, text))")
+    base = int(time.time()) - 7200
+    for i in range(50):
+        con.execute("INSERT INTO message_history VALUES (?,?,?,?,?,?,?,?)",
+                    (base + i, "rx", "TA1ABC-9", "TA2X%d" % i, "N:HOTG 73",
+                     str(i), "APRS", "msg"))
+    con.commit()
+    con.close()
+    sdb.record_messages(path, [{"ts": base + 999, "dir": "rx", "from": "TA1X",
+                                "to": "TA2Y", "text": "hi", "msg_id": "1",
+                                "channel": "APRS", "kind": "msg"}])
+    con = sqlite3.connect(path)
+    n = con.execute("SELECT COUNT(*) FROM message_history").fetchone()[0]
+    con.close()
+    if n != 2:
+        fail("fan-out fold", f"an old table kept {n} rows, want 2 (folded + new)")
+    else:
+        ok("an old table's copies are folded once, on first write")
+
+days = sdb._MSG_HISTORY_MAX_ROWS / 1065      # measured rate after folding
+if days < 28:
+    fail("cap", f"the cap holds {days:.0f} days at the measured 1,065 a day; "
+                "a bot loop would take it under fourteen")
+kmax = getattr(web_gui, "_KEPT_READ_MAX", 0)
+if kmax < 15000:
+    fail("view", f"/api/messages reads at most {kmax} kept rows - not 14 days")
+if "kept=1&limit=2000'" in _page or "limit=20000" not in _page:
+    fail("view", "the page still asks for the newest 2000 rows")
+elif "&since=" not in _page or "fetchMsgs(true)" not in _page:
+    fail("view", "a refresh reads fourteen days again instead of what is new")
+elif "MSG_RENDER_MAX" not in _page:
+    fail("view", "every one of ~15,000 rows is drawn on each refresh")
+elif not re.search(r"\}else\{[^}]*option\[value=\"ai\"\][^}]*remove\(\)", _page):
+    fail("view", "the admin menu still has DMWGPT beside DMW services")
+else:
+    ok(f"the view reads 14 days ({kmax} rows max), refreshes with since, "
+       "draws the newest; admin menu has no separate DMWGPT")
 
 if FAIL:
     print(f"\n{FAIL} failure(s)")

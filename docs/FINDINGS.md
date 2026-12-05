@@ -10073,3 +10073,71 @@ rows go at the 14-day limit (by 12 December) as before.
 **Check:** `check_public_messages` item 4. It fails twice with the relabel
 turned off: the old row is not served as APRS, and the DMW services view still
 shows it.
+
+## F-2026-12-05-07 — a linked Telegram chat's message without a callsign was dropped without a word
+
+**Source:** operator, 2026-12-05, looking at a station's DMWGPT and DMWTG
+messages of 29 November in the Messages tab: had the services collided, and
+had each done what it should?
+
+**Measured** (journal, 2026-11-29, UTC). STN217-10 wrote `CQ` to DMWGPT at
+16:09:41; the gateway answered in two parts and both were acked, and a QSL
+at 16:10:41 was answered and acked. From 16:13:44 a Telegram chat not yet
+linked was told how to link. `/bagla` at 16:13:55 got a code at 16:14:16,
+and `LINK <code>` from the radio to DMWTG linked the chat at 16:15:16, with
+a confirmation in Telegram. At 16:16:16 the linked chat wrote something with
+no callsign in front: logged as "skipped ... no callsign prefix", nothing went
+on air, and **nothing was said to the chat**. At 16:17:07 the radio's `CQ` to
+DMWTG reached the chat. No collision: each message was handled by the alias it
+was sent to, and DMWGPT saw neither DMWTG message.
+
+**Change, v3.3.44:** the chat is told the form (TR/EN, with an example
+callsign), and the drop is counted as a bridge event (`tg_noprefix`).
+
+**Cost:** one Telegram message per such attempt, inside the linked chat's
+hourly limit.
+
+**Check:** `check_bridge_links` item 11; fails on v3.3.43 (nothing said).
+
+## F-2026-12-05-08 — "Kept (14 days)" held 1.99 days of station-filter traffic and showed about 36 hours
+
+**Source:** operator, 2026-12-05: "Kept (14 days)" covers 1.9 days, which
+contradicts the label; either make the fourteen days real or note it. Two
+DMW entries in the admin menu are one too many; DMW services alone says more.
+
+**Measured** (live `message_history`, 5 December). The APRS channel was at its
+20,000-row cap and covered 1.99 days, against 1,154 rows in the last 24 hours.
+On 3 December from 13:00 to 01:00 UTC (APRS Thursday) it took 18,230 rows: a
+net's check-ins (`N:HOTG ...`) copied to every member, one sender's check-in to
+302 stations. So every Thursday the cap evicted the week. The view also read
+only the newest 2,000 rows, about 36 hours, whatever was stored. Folding each
+copy into its first row (same sender, same text, another recipient, within a
+window of the first copy) leaves 2,190, 2,131 or 2,093 of the 20,000 rows for
+600, 1,800 or 3,600 s: about 1,065 rows a day, ~15,000 for fourteen days.
+
+**Change, v3.3.44:**
+
+- A copy is stored once, with `fanout` counting its recipients (window
+  1,800 s; APRS channel only; a retry to the same recipient and a later
+  check-in are their own rows). The page shows `+N` beside the first
+  recipient.
+- A table from before the column is folded once, on its first write. On a
+  copy of the live table: 20,001 APRS rows became 2,134 with their recipient
+  count preserved, in 0.25 s.
+- Cap 60,000 APRS rows (about 56 days at the measured rate; a bot loop of
+  F-2026-09-27-01 size no longer reaches back into the fourteen days).
+- The view reads fourteen days (up to 20,000 rows, gzip when the browser
+  takes it), refreshes with `since` (reaching back one fan-out window so a
+  copy still in progress comes back with its final count), and draws the
+  newest 1,500 matching rows; the search covers all.
+- The admin menu drops the separate DMWGPT entry: DMW services includes it.
+  The public page keeps it, having no DMW services.
+
+**Cost:** a check-in's other recipients are no longer stored, only their
+number, so searching for one of them does not find it. The table grows from
+~20,000 rows of mostly copies to ~15,000 of distinct messages; the first read
+of a kept view moves ~15,000 rows (~2 MB, about a fifth of that gzipped)
+instead of 2,000.
+
+**Check:** `check_message_history` item 11; fails 7 ways on v3.3.43.
+

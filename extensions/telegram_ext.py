@@ -107,6 +107,12 @@ _HELP_TEXT = (
     "2) From your radio, to {alias}: LINK <code>\n"
     "Then: CALL message → on air. /unlink removes the link.")
 
+# A linked chat's text with no callsign in front: nothing goes on air, and the
+# chat is told the form instead of hearing nothing
+_NOPREFIX_TEXT = (
+    "Gönderilmedi: önce alıcının çağrı işareti, sonra mesaj (TA1ABC merhaba).\n"
+    "Not sent: the recipient's callsign first, then the text (TA1ABC hello).")
+
 
 def _to_text(s: str) -> str:
     return (s or "").strip()
@@ -424,7 +430,12 @@ class Telegram(Extension):
                 to_call = aprs_dest
                 message = _to_ascii(text)
             else:
+                # Said nothing until v3.3.44: a chat linked minutes earlier
+                # wrote without the callsign, nothing went on air and the
+                # chat was not told why (F-2026-12-05-07)
                 self.warn(f"skipped from {sender_name}: no callsign prefix and aprs_destination not set")
+                self.count("tg_noprefix", originator)
+                await self._send_tg(_NOPREFIX_TEXT, chat_id)
                 continue
 
             if not message:
