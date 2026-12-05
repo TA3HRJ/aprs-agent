@@ -9872,3 +9872,7 @@ withdrawn without notice". The a/b/c subdomains are gone.
 
 **Check:** `check_map_tiles` (one tile layer, that host, a policy that sends
 the origin); fails on v3.3.38.
+
+**Live, v3.3.39** (deployed 5 December 08:41): the operator reloaded the map in
+the same Chrome and the tiles came back. The change fixed the operator's view; which
+setting stripped the Referer there was not identified.
