@@ -9960,6 +9960,11 @@ opened or refreshed, as the "Kept" view already does.
 
 **Check:** `check_message_history` item 10; fails 3 ways on v3.3.41.
 
+**Correction (F-2026-12-05-06):** "or one of the old alias names" was wrong
+for `EMAIL`. It is the public APRS e-mail service's address, dropped as this
+install's alias on 2026-11-29 (F-2026-11-29-01). All 406 Email-channel rows
+were messages to it, so the view showed another service's traffic as DMW's.
+
 ## F-2026-12-05-04 — the pseudonym rule held only in the file, not in its history; the history is rewritten
 
 **Source:** an entry written the same day named another station. Removing
@@ -9999,3 +10004,72 @@ Support can purge cached views.
 **Check:** `check_findings_pseudonyms` fails on a callsign-shaped token in
 FINDINGS.md that is not a pseudonym, our own, or a listed public source,
 example or non-callsign; it fails 17 ways on the pre-rewrite file.
+
+## F-2026-12-05-05 — the Messages tab was admin-only; the public page now has APRS and DMWGPT messages
+
+**Source:** operator, 2026-12-05: the admin Messages page is useful to
+everyone; asked for the APRS and DMWGPT messages to be opened on the public
+page.
+
+**Measured** (live `message_history`, 5 December, APRS and AI channels only):
+49 messages carry an e-mail address and 30 carry a phone number. The numbers
+are WhatsApp and SMS gateway traffic (`@+90...`, `From:+90...: ...`,
+`Message to: +90... Status: reached`). The bridge channels (e-mail, Telegram)
+are the service's own record of people who linked an address or a chat.
+
+**Change, v3.3.43:** the public app serves `/api/messages` from its own
+handler, `get_public_messages`, and the public WebSocket pushes the same copy:
+
+- APRS and AI channels only. The bridge channels are never served, and
+  `channel=` takes only `AI`.
+- E-mail addresses keep only their domain (`•••@example.com`). Numbers with
+  ten or more digits, not attached to a word or a decimal point, keep only
+  their last two digits. Dates with times, frequencies (`144.800 144800`) and
+  coordinates are not changed.
+- Messages to or from a station that sent NOLOOKUP (any SSID) are left out.
+  The search and the messages now read the opt-out file through one function,
+  re-read when the file changes.
+- Kept reads are cached for 15 s per query shape. Every visitor on a kept view
+  refetches after a push, so the database is read at most once per 15 s for
+  each shape.
+
+On the page, the tab shows on the public page with Live, Kept and a new
+"DMWGPT (14 days)" view. The About box's "see the messages" link opens that
+view on both pages. "DMW services" and "Bridge events" are removed from the
+public menu, not hidden, because Safari ignores `display:none` on an option.
+A note above the table, and the About data note in both languages, say what
+is masked and what is not shown.
+
+**Cost:** the public page shows other people's messages that APRS-IS already
+broadcast. A number written in an unusual form (fewer than ten digits, or
+with dots) is not masked. A message to a person who is a bridge's allowed
+recipient is labelled with that bridge and is not shown.
+
+**Check:** `check_public_messages`; fails 13 ways on v3.3.42.
+
+## F-2026-12-05-06 — a dropped alias kept its bridge label in the stored history: another service's traffic shown as DMW's
+
+**Source:** operator, 2026-12-05: the EMAIL keyword had been changed, and it
+is now someone else's service, not ours.
+
+**Measured** (live `message_history`, 5 December): the 404 rows in the Email
+channel are all messages to `EMAIL`, from 21 to 28 November. Messages to
+`DMWEM` since then: 0 stored rows so far. The label is written when a message
+is stored, from the channel map at that moment. `EMAIL` left the live map on
+2026-11-29 (F-2026-11-29-01), but its rows kept "Email" for the rest of their
+14 days. The DMW services view (v3.3.42, F-2026-12-05-03) therefore listed
+them as this service's traffic.
+
+**Change, v3.3.43:** the kept read (`_read_kept`, admin and public) relabels
+each stored row from the live channel map, by its alias (the addressee for a
+received message, the sender for a sent one). A row whose alias is no longer
+mapped becomes APRS. It drops out of the DMW services view, and on the public
+page it is shown as APRS traffic, masked. When the map is empty, before the
+agent's first start, the stored labels are left as they are.
+
+**Cost:** one dict lookup per row read; no write to the database. The old
+rows go at the 14-day limit (by 12 December) as before.
+
+**Check:** `check_public_messages` item 4. It fails twice with the relabel
+turned off: the old row is not served as APRS, and the DMW services view still
+shows it.

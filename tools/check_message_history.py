@@ -275,7 +275,9 @@ if 'query.get("services")' not in _src or "channel, services)" not in _src:
 _page = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
 if 'value="svc"' not in _page or "services=1" not in _page:
     fail("services", "the Messages tab has no DMW services view")
-elif "const kept=msgSrc()==='kept'||msgSrc()==='svc';" not in _page:
+elif ("const kept=msgSrc()==='kept'||msgSrc()==='svc';" not in _page
+      and "const kept=msgSrc()!=='live';" not in _page):
+    # v3.3.43: every stored view (kept, DMWGPT, DMW services) is one
     fail("services", "the live world feed is appended to the DMW services view")
 else:
     ok("the Messages tab's DMW services view asks for it, without the feed")

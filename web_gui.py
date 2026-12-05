@@ -3202,7 +3202,11 @@ class AgentManager:
             for p in payloads:
                 if p.get("type") == "msgs":
                     # Message bodies can carry private details (mail addresses,
-                    # bridge traffic) — admin only.
+                    # phone numbers, bridge traffic): public viewers get the
+                    # filtered, masked copy the public /api/messages serves.
+                    pm = public_messages(p["msgs"], _optout_calls(self))
+                    if pm:
+                        pub_payloads.append({"type": "msgs", "msgs": pm})
                     continue
                 if p.get("type") != "log":
                     pub_payloads.append(p)
@@ -5458,9 +5462,58 @@ async def get_prop_history(request: web.Request) -> web.Response:
     return web.json_response({"links": links})
 
 
+async def _read_kept(mgr: "AgentManager", limit: int, channel: Optional[str],
+                     services: bool = False) -> list:
+    """The stored message history plus the batch still waiting for the next
+    persistence tick, oldest first."""
+    msgs = await asyncio.get_event_loop().run_in_executor(
+        None, station_db_module.read_messages, mgr._sta_db_path, limit,
+        channel, services)
+    # A row's channel is the label its alias had when it was stored. An alias
+    # dropped since keeps the old label for the rest of the 14 days: `EMAIL`,
+    # the public APRS e-mail service's address, was this install's e-mail
+    # alias until 2026-11-29 (F-2026-11-29-01), and its 404 stored rows showed
+    # in the DMW services view as this service's traffic (F-2026-12-05-06).
+    # The live map decides, as it does for every new message.
+    cmap = getattr(mgr, "_channel_map", None)
+    if cmap:
+        fixed = []
+        for m in msgs:
+            ch = m.get("channel") or "APRS"
+            if ch != "APRS":
+                who = m.get("to") if m.get("dir") == "rx" else m.get("from")
+                now_ch = cmap.get((who or "").upper(), "APRS")
+                if now_ch != ch:
+                    m = dict(m, channel=now_ch)
+                    if (channel and now_ch != channel) or (services and now_ch == "APRS"):
+                        continue
+            fixed.append(m)
+        msgs = fixed
+    # Anything still waiting for the next persistence tick would otherwise
+    # be missing from a view whose whole promise is that nothing is lost.
+    seen = {(m["ts"], m["from"], m["to"], m["text"]) for m in msgs}
+    for m in mgr._msg_pending:
+        # The pending batch is whatever the last minute heard, so it has to
+        # obey the same channel the query asked for - without this, asking
+        # for the gateway's conversation came back with world traffic
+        # mixed into the last sixty seconds of it.
+        if channel and (m.get("channel") or "") != channel:
+            continue
+        if services and (m.get("channel") or "APRS") == "APRS":
+            continue
+        if (m.get("ts"), (m.get("from") or "").upper(),
+                (m.get("to") or "").upper(), m.get("text")) not in seen:
+            msgs.append(m)
+    msgs.sort(key=lambda m: m.get("ts") or 0)
+    return msgs
+
+
 @routes.get("/api/messages")
 async def get_messages(request: web.Request) -> web.Response:
-    """Recent APRS messages (newest last). Admin only — not on the public app.
+    """Recent APRS messages (newest last), everything, for the operator.
+
+    The public app has its own handler on the same path, get_public_messages,
+    which serves a filtered copy.
 
     `?kept=1` serves the stored history instead of the live ring: the
     gateway's own conversation and anything touching the station filter, up to
@@ -5483,27 +5536,124 @@ async def get_messages(request: web.Request) -> web.Response:
         # traffic that buries it in the newest rows
         services = (not channel
                     and request.query.get("services") in ("1", "true", "yes"))
-        msgs = await asyncio.get_event_loop().run_in_executor(
-            None, station_db_module.read_messages, mgr._sta_db_path, limit,
-            channel, services)
-        # Anything still waiting for the next persistence tick would otherwise
-        # be missing from a view whose whole promise is that nothing is lost.
-        seen = {(m["ts"], m["from"], m["to"], m["text"]) for m in msgs}
-        for m in mgr._msg_pending:
-            # The pending batch is whatever the last minute heard, so it has to
-            # obey the same channel the query asked for - without this, asking
-            # for the gateway's conversation came back with world traffic
-            # mixed into the last sixty seconds of it.
-            if channel and (m.get("channel") or "") != channel:
-                continue
-            if services and (m.get("channel") or "APRS") == "APRS":
-                continue
-            if (m.get("ts"), (m.get("from") or "").upper(),
-                    (m.get("to") or "").upper(), m.get("text")) not in seen:
-                msgs.append(m)
-        msgs.sort(key=lambda m: m.get("ts") or 0)
+        msgs = await _read_kept(mgr, limit, channel, services)
         return web.json_response({"msgs": msgs, "kept": True})
     return web.json_response({"msgs": list(mgr._messages)})
+
+
+# ── Messages on the public page (2026-12-05, F-2026-12-05-05) ──
+# Until v3.3.42 the Messages tab was admin-only, on the reasoning that message
+# bodies can carry private details. Measured that day over the 14-day store:
+# the APRS and gateway channels held 49 messages with an e-mail address and
+# 30 with a phone number (WhatsApp/SMS gateway traffic, "@+90..."), and the
+# bridge channels (Email 404, Telegram 2) are the operator's service record.
+# What the public page gets is therefore narrower than the admin view:
+#   - APRS and AI (DMWGPT) channels only; bridge traffic never
+#   - e-mail addresses and phone-like numbers masked in the text
+#   - nothing to or from a station that sent NOLOOKUP to the gateway, which
+#     the Data note promises is left out of other people's lookups
+_PUBLIC_MSG_CHANNELS = ("APRS", "AI")
+_MSG_EMAIL_RE = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
+# Ten digits or more, written with spaces, dashes or brackets; not glued to a
+# word or a decimal point, so frequencies (144.800 144800), coordinates and
+# packet counts stay as they are. A date with a time (2026-12-05 10:00) has
+# ten digits too and is left alone by name.
+_MSG_PHONE_RE = re.compile(r"(?<![\w.])\+?\d[\d \-()]{8,}\d(?![\w.])")
+_MSG_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _mask_phone(m: "re.Match") -> str:
+    s = m.group(0)
+    n = sum(c.isdigit() for c in s)
+    if n < 10 or _MSG_DATE_RE.match(s):
+        return s
+    out, i = [], 0
+    for c in s:
+        if c.isdigit():
+            i += 1
+            c = c if i > n - 2 else "\u2022"
+        out.append(c)
+    return "".join(out)
+
+
+def mask_message_text(text: str) -> str:
+    """E-mail addresses keep their domain, numbers their last two digits."""
+    text = _MSG_EMAIL_RE.sub(lambda m: "\u2022\u2022\u2022@" + m.group(1),
+                             text or "")
+    return _MSG_PHONE_RE.sub(_mask_phone, text)
+
+
+def _base_call(call: Optional[str]) -> str:
+    return (call or "").split("-")[0].strip().upper()
+
+
+def public_messages(msgs: list, optout: "frozenset | set") -> list:
+    """The copy of `msgs` a public visitor may see (see above)."""
+    out = []
+    for m in msgs:
+        if (m.get("channel") or "APRS") not in _PUBLIC_MSG_CHANNELS:
+            continue
+        if _base_call(m.get("from")) in optout or _base_call(m.get("to")) in optout:
+            continue
+        p = dict(m)
+        p["text"] = mask_message_text(m.get("text") or "")
+        out.append(p)
+    return out
+
+
+_optout_cache: tuple = ("", -1.0, frozenset())
+
+
+def _optout_calls(mgr: "AgentManager") -> frozenset:
+    """Base callsigns that sent NOLOOKUP to the gateway, re-read when the
+    file changes. Shared by the search and the public messages."""
+    global _optout_cache
+    from extensions.ai_gateway_ext import _OPTOUT_FILE
+    if not mgr.config_path:
+        return frozenset()
+    path = Path(mgr.config_path).with_name(_OPTOUT_FILE)
+    try:
+        mtime = path.stat().st_mtime
+        if _optout_cache[0] == str(path) and _optout_cache[1] == mtime:
+            return _optout_cache[2]
+        calls = frozenset(ln.strip().upper() for ln in
+                          path.read_text(encoding="ascii").split() if ln.strip())
+    except OSError:
+        return frozenset()
+    _optout_cache = (str(path), mtime, calls)
+    return calls
+
+
+# Every visitor on a kept view refetches after a push (coalesced to 15 s in
+# the page); one read per query shape per 15 s serves all of them.
+_PUB_KEPT_TTL = 15.0
+_pub_kept_cache: "dict[tuple, tuple[float, list]]" = {}
+
+
+async def get_public_messages(request: web.Request) -> web.Response:
+    """/api/messages on the public app: APRS and DMWGPT messages, filtered
+    and masked (public_messages). `kept=1` and `channel=AI` as on the admin
+    app; `services` is not offered - it is bridge traffic."""
+    mgr: AgentManager = request.app["manager"]
+    optout = _optout_calls(mgr)
+    if request.query.get("kept") not in ("1", "true", "yes"):
+        return web.json_response(
+            {"msgs": public_messages(list(mgr._messages), optout)})
+    try:
+        limit = max(1, min(2000, int(request.query.get("limit", 1000))))
+    except (TypeError, ValueError):
+        limit = 1000
+    channel = "AI" if request.query.get("channel") == "AI" else None
+    key = (limit, channel)
+    now = time.monotonic()
+    hit = _pub_kept_cache.get(key)
+    if hit and now - hit[0] < _PUB_KEPT_TTL:
+        msgs = hit[1]
+    else:
+        msgs = await _read_kept(mgr, limit, channel)
+        _pub_kept_cache[key] = (now, msgs)
+    return web.json_response({"msgs": public_messages(msgs, optout),
+                              "kept": True})
 
 
 @routes.get("/api/silence/range")
@@ -5547,17 +5697,9 @@ async def search_stations(request: web.Request) -> web.Response:
     the Data note promises they are left out of other people's lookups, and
     a search is one. The scan walks ~300,000 calls, so it runs off the loop.
     """
-    from extensions.ai_gateway_ext import _OPTOUT_FILE
     mgr: AgentManager = request.app["manager"]
     q = request.query.get("q", "")
-    optout: set = set()
-    if mgr.config_path:
-        try:
-            optout = {ln.strip().upper() for ln in Path(mgr.config_path)
-                      .with_name(_OPTOUT_FILE).read_text(encoding="ascii").split()
-                      if ln.strip()}
-        except OSError:
-            pass
+    optout = _optout_calls(mgr)
     ok = station_db_module.callsign_query(q) is not None
     total, results = (0, [])
     if ok:
@@ -5673,6 +5815,9 @@ def _build_public_app(mgr: "AgentManager") -> web.Application:
         web.get("/api/stations/{callsign}", get_station),
         web.get("/api/clusters", get_clusters),
         web.get("/api/search", search_stations),
+        # APRS and DMWGPT messages, bridges left out, addresses and numbers
+        # masked, NOLOOKUP stations excluded (get_public_messages)
+        web.get("/api/messages", get_public_messages),
         web.get("/api/silence", get_silence),
         # The evidence behind a popup, for re-analysis elsewhere. Built from
         # the same facts /api/silence and /api/missing already serve, plus the
