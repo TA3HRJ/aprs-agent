@@ -649,7 +649,8 @@ def record_messages(path: str, rows: "list[dict[str, Any]]") -> int:
 
 
 def read_messages(path: str, limit: int = 1000,
-                  channel: "Optional[str]" = None) -> "list[dict[str, Any]]":
+                  channel: "Optional[str]" = None,
+                  services: bool = False) -> "list[dict[str, Any]]":
     """The kept messages, oldest first so the panel can append as it does live.
 
     `channel` reads one channel on its own. Without it the newest rows win,
@@ -657,6 +658,10 @@ def read_messages(path: str, limit: int = 1000,
     conversation: measured 2026-09-23, the newest 2000 rows held 29 of the
     257 gateway messages stored. Fourteen days is only true for a
     conversation that can be asked for by name.
+
+    `services` reads every channel but APRS: what reached the service's own
+    names (DMWGPT and the bridge aliases) and what they sent. Every alias is
+    labelled whether its bridge is on or not (_build_channel_map).
     """
     try:
         con = _connect(path, readonly=True)
@@ -669,6 +674,8 @@ def read_messages(path: str, limit: int = 1000,
         if channel:
             sql += "WHERE channel = ? "
             args.append(channel)
+        elif services:
+            sql += "WHERE COALESCE(channel, 'APRS') != 'APRS' "
         sql += "ORDER BY ts DESC LIMIT ?"
         args.append(int(limit))
         rows = con.execute(sql, args).fetchall()

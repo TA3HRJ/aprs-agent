@@ -28,6 +28,12 @@ What the stored half must get right:
     9. a flood of other traffic past the row cap evicts none of it
        (2026-09-25: a bot loop of 6,102 messages did exactly that)
 
+  and what reached the service's own names can be read as one list
+   10. read_messages(services=True) gives every channel but APRS (DMWGPT
+       and the bridge aliases), however much newer APRS traffic there is;
+       /api/messages takes services=1, and the Messages tab's "DMW services"
+       view asks for it and keeps the live world feed out of it
+
 Usage:  python tools/check_message_history.py
 Exit code 1 on failure.
 """
@@ -230,6 +236,49 @@ with tempfile.TemporaryDirectory() as d:
     else:
         ok(f"a flood of {len(loop)} rows leaves the gateway ({ai}) and the "
            f"bridges ({tg}) whole, and the rest bounded ({rest} <= {cap})")
+
+# ── 10: the DMW services view ─────────────────────────────────────────
+# 2026-12-05: the kept view's newest 2000 rows were station-filter traffic
+# (20,000 rows held 1.9 days); messages to the bridge aliases were read for
+# the AI channel only, so what reached DMWEM etc. could not be listed.
+with tempfile.TemporaryDirectory() as d:
+    path = str(Path(d) / "s.db")
+    base = int(time.time())
+    svc = ([{"ts": base - 9000 - i, "dir": "rx", "from": "TA1ABC-7",
+             "to": "DMWGPT", "text": "q%d" % i, "msg_id": "", "channel": "AI",
+             "kind": "msg"} for i in range(4)]
+           + [{"ts": base - 8000 - i, "dir": "rx", "from": "TA1ABC-7",
+               "to": "DMWEM", "text": "m%d" % i, "msg_id": "",
+               "channel": "Email", "kind": "msg"} for i in range(3)]
+           + [{"ts": base - 7000, "dir": "rx", "from": "TA1ABC-7",
+               "to": "DMWTG", "text": "t", "msg_id": "",
+               "channel": "Telegram", "kind": "msg"}])
+    world = [{"ts": base - i, "dir": "rx", "from": "TA1X", "to": "TA2Y",
+              "text": "x%d" % i, "msg_id": str(i), "channel": "APRS",
+              "kind": "msg"} for i in range(50)]
+    sdb.record_messages(path, svc + world)
+    try:
+        got = sdb.read_messages(path, limit=20, services=True)
+    except TypeError:
+        got = None
+    if got is None:
+        fail("services", "read_messages has no services read")
+    elif len(got) != len(svc) or any(r["channel"] == "APRS" for r in got):
+        fail("services", f"{len(got)} rows, want {len(svc)} and no APRS")
+    else:
+        ok(f"the service names' traffic reads back as one list ({len(got)})")
+import inspect                    # noqa: E402
+import web_gui                    # noqa: E402
+_src = inspect.getsource(web_gui.get_messages)
+if 'query.get("services")' not in _src or "channel, services)" not in _src:
+    fail("services", "/api/messages does not take services=1")
+_page = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+if 'value="svc"' not in _page or "services=1" not in _page:
+    fail("services", "the Messages tab has no DMW services view")
+elif "const kept=msgSrc()==='kept'||msgSrc()==='svc';" not in _page:
+    fail("services", "the live world feed is appended to the DMW services view")
+else:
+    ok("the Messages tab's DMW services view asks for it, without the feed")
 
 if FAIL:
     print(f"\n{FAIL} failure(s)")

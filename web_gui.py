@@ -5478,9 +5478,14 @@ async def get_messages(request: web.Request) -> web.Response:
         # keeps buries it: measured 2026-09-23, the newest 2000 rows carried 29
         # of the 257 gateway messages stored.
         channel = (request.query.get("channel") or "").strip() or None
+        # `services=1`: everything but APRS, i.e. what reached DMWGPT and the
+        # bridge aliases and what they sent, without the station-filter
+        # traffic that buries it in the newest rows
+        services = (not channel
+                    and request.query.get("services") in ("1", "true", "yes"))
         msgs = await asyncio.get_event_loop().run_in_executor(
             None, station_db_module.read_messages, mgr._sta_db_path, limit,
-            channel)
+            channel, services)
         # Anything still waiting for the next persistence tick would otherwise
         # be missing from a view whose whole promise is that nothing is lost.
         seen = {(m["ts"], m["from"], m["to"], m["text"]) for m in msgs}
@@ -5490,6 +5495,8 @@ async def get_messages(request: web.Request) -> web.Response:
             # for the gateway's conversation came back with world traffic
             # mixed into the last sixty seconds of it.
             if channel and (m.get("channel") or "") != channel:
+                continue
+            if services and (m.get("channel") or "APRS") == "APRS":
                 continue
             if (m.get("ts"), (m.get("from") or "").upper(),
                     (m.get("to") or "").upper(), m.get("text")) not in seen:

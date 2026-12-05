@@ -9935,3 +9935,27 @@ only the phone legend, opened with its button, set `pointer-events:auto`.
 `.leg-opt` now does. `check_ui_audit` looked for the suspect box's markup, not
 for whether it could be clicked; `check_map_quake_objects` item 6 fails on
 v3.3.40.
+
+## F-2026-12-05-03 — what reached the bridge aliases could not be listed in the panel
+
+**Source:** operator, 2026-12-05: the Messages tab's menu should have a step
+that shows what came to DMW and DMWGPT.
+
+**Measured** (live `message_history`, 5 December): 20,487 rows. APRS
+(station filter) 20,000, at its cap, covering 1.9 days; AI 79, Email 406 and
+Telegram 2, covering up to 14 days. Every row to or from a `DMW*` alias, or one
+of the old alias names, is in a non-APRS channel: `_build_channel_map` labels
+every alias whether its bridge is on or not. The "Kept" view reads the newest
+2,000 rows of all channels plus the AI channel on its own, so Email and
+Telegram rows older than about 4 hours did not appear in it.
+
+**Change, v3.3.42:** a "DMW services (14 days)" view in the menu.
+`read_messages(services=True)` and `/api/messages?kept=1&services=1` give every
+channel except APRS. The view does not take the live world feed, the same as
+"Kept", and refreshes the same way. Admin panel only; the public page does
+not serve messages.
+
+**Cost:** one unindexed query over the table (~20k rows) when the view is
+opened or refreshed, as the "Kept" view already does.
+
+**Check:** `check_message_history` item 10; fails 3 ways on v3.3.41.
