@@ -10005,6 +10005,20 @@ Support can purge cached views.
 FINDINGS.md that is not a pseudonym, our own, or a listed public source,
 example or non-callsign; it fails 17 ways on the pre-rewrite file.
 
+**Update, 2026-12-05 (same day), second rewrite:** the code is done too, at
+the operator's word. 99 stations named in checks' fixtures, in comments of
+`extensions/`, `station_db.py`, `web_gui.py` and `packet_parser.py`, and in
+one placeholder of `static/index.html` were replaced across the whole history
+(450 file versions; force push of `master` and every tag; one release note).
+In code a pseudonym has to stay a callsign - fixtures are parsed and packet
+fields are fixed-width - so it keeps the prefix and the suffix's length, and
+the suffix starts with Q, which licensing authorities do not issue
+(a three-letter suffix becomes Q and two letters). Outside `tools/` only comments and one placeholder
+changed. Made-up calls and grid locators were left as they are. All 112
+offline checks passed on the rewritten tree before the push.
+`check_findings_pseudonyms` now holds the code to the rule as well; it fails
+143 ways on the tree before this rewrite.
+
 ## F-2026-12-05-05 — the Messages tab was admin-only; the public page now has APRS and DMWGPT messages
 
 **Source:** operator, 2026-12-05: the admin Messages page is useful to
@@ -10140,4 +10154,46 @@ of a kept view moves ~15,000 rows (~2 MB, about a fifth of that gzipped)
 instead of 2,000.
 
 **Check:** `check_message_history` item 11; fails 7 ways on v3.3.43.
+
+## F-2026-12-05-09 — earthquake Objects stored as stations: an artefact of the day the flag arrived, not an ingest fault
+
+**Source:** measured 2026-08-27 and kept out of this file until the operator
+chose to take it up (2026-12-05). Off Chiapas on 2026-07-19, 38 earthquake
+Objects in one cell (EK34) passed every silence-sensor gate as distinct
+operators, each quake under its own name; 36 such records carried
+`is_object = 0` although their stored packet parsed as an Object, and two
+byte-identical packets had been flagged differently. Not written up then
+because the cause was not known, and a rule on quake symbols would have hidden
+a leak in the Object exclusion itself.
+
+**Measured** (live registry, 5 December). The flag is set by
+`update_from_parsed` when the parser reports an Object sender; it arrived in
+v2.9.3, deployed 2026-07-19 13:08 UTC, the day of the swarm. An Object first
+heard before the deploy and silent before it (median lifetime 6.1 h) never
+received a packet that would set the flag. Two identical packets, one record
+from before the deploy and one from after, is what that looks like. The July
+records themselves are gone (pruned 30 days after last heard since v3.3.30,
+F-2026-12-03-04), so their timestamps cannot be re-read; what can be read:
+
+- earthquake-shaped records heard in the last 30 days: 3,921 Objects flagged
+  (2,655 with the `\!` symbol, 1,266 with `\Q`, the rest scattered); none
+  unflagged;
+- in the whole registry, a record named as the Object or Item its own packet
+  carries, with the flag off: 4, all first heard in July, all real stations
+  sending an Item under their own call (two repeaters, a digipeater, a
+  tracker);
+- the one quake service that sends positions rather than Objects (a Taiwanese
+  station, one SSID per quake, 12 records) appears in 0 of 25,208 silence
+  history rows over 14 days: its SSIDs share one base call, which the
+  few-sites rule collapses.
+
+**Change:** none. The ingest does not leak; the cause was the flag's own
+start date. The registry pruning has since removed every record from before
+it.
+
+**Cost:** nothing; recorded so the July numbers are not taken for a live
+fault.
+
+**Check:** none new: no code changed. The Object exclusion is covered by the
+existing silence checks.
 
