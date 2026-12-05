@@ -4580,13 +4580,17 @@ async def get_clusters(request: web.Request) -> web.Response:
     # answer is bounded by the cells, not by the stations in them.
     cell = min(max(cell, (n - s) / 256.0, (e - w) / 256.0, 0.01), 45.0)
     win = min(max(win, 60), 30 * 86400)
+    # quake_obj=0: the map hides earthquake Objects, so its badges must not
+    # count them either (F-2026-12-05-02). Absent means counted, as before.
+    qo = request.query.get("quake_obj", "1") != "0"
     db = mgr._station_db
     await _slim_ready(db)
-    etag = f'"{db.slim_cache_token()}-c-{cell}-{win}-{s},{w},{n},{e}"'
+    etag = (f'"{db.slim_cache_token()}-c-{cell}-{win}-{int(qo)}'
+            f'-{s},{w},{n},{e}"')
     if request.headers.get("If-None-Match") == etag:
         return web.Response(status=304, headers={"ETag": etag})
     clusters, total = await asyncio.get_event_loop().run_in_executor(
-        None, db.slim_clusters, (s, w, n, e), cell, win)
+        None, db.slim_clusters, (s, w, n, e), cell, win, qo)
     return web.json_response(
         {"clusters": clusters, "count": total, "window_s": win},
         headers={"ETag": etag})

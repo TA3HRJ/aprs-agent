@@ -438,6 +438,47 @@ def is_event_broadcast(rec) -> bool:
     return bool(_NWS_PRODUCT_RE.search(getattr(rec, "comment", "") or ""))
 
 
+# An earthquake report sent as an Object (F-2026-12-05-02). Several stations
+# turn the same national and USGS catalogues into objects, each quake under a
+# new name that is never killed: 295 of them heard in 24 h on 2026-12-05, from
+# at least four sources, many below M2.5. The map's own quake layer is the
+# USGS one, so they are hidden there unless asked for. Read from the stored
+# comment, which for an object is its whole information field, symbol
+# included. Measured on 65,782 stored objects: every match read as a quake.
+_QUAKE_WORD_RE = re.compile(
+    # Whole words: QUAKERTOWN, PA sends traffic and fire objects.
+    r"\b(?:(?:earth\s*)?quakes?|deprem\w*|seism\w*|sism[aio]\w*"
+    r"|terremoto\w*|erdbeben)\b",
+    re.IGNORECASE)
+# "M2.9 KUCUKLU", "EQM=3.4", "ML 2.0", "MAG:3.5", "Magnitudo:4.1"
+_QUAKE_MAG_RE = re.compile(
+    r"(?:^|[\s!Q])M[LDWwbs]?\s*=?\s*\d\.\d\b"
+    r"|\bmag(?:nitud\w*)?\s*[:=]?\s*\d", re.IGNORECASE)
+# The QUAKE feed's own shape after a \Q symbol: " 4.4 69.317km Dec03 ..."
+_QUAKE_Q_RE = re.compile(r"^\s*\d(?:\.\d+)?\s+\d[\d.]*\s*km\b")
+# An object's header up to and including the symbol code of an uncompressed
+# position; the text follows. Searched whole, "QSeismos" has no word
+# boundary before the S.
+_OBJ_HEAD_RE = re.compile(r";.{9}[*_]\d{6}[zh/].{18}.")
+
+
+def is_quake_object(rec) -> bool:
+    """True for an Object that reports an earthquake. Stations are never
+    included: a seismograph or a station beaconing "EQ M2.0" stays on the map
+    as what it is."""
+    if not getattr(rec, "is_object", False):
+        return False
+    c = getattr(rec, "comment", "") or ""
+    if not c:
+        return False
+    m = _OBJ_HEAD_RE.match(c)
+    text = c[m.end():] if m else c
+    if _QUAKE_WORD_RE.search(text) or _QUAKE_MAG_RE.search(text):
+        return True
+    return (getattr(rec, "symbol", "") == "Q"
+            and bool(_QUAKE_Q_RE.search(text)))
+
+
 # The payload of an NWS product, past the addressee:
 #   :NWS-WARN :182230z,SVR_STORM,PAC023,PAC047,PAC083{G30AA
 #            issued ^^^^^^^  ^^^^^^^^^ product   ^^^^^^ FIPS areas
@@ -1142,6 +1183,8 @@ class StationRecord:
         "position_unreadable",  # sends a position we cannot read (F-2026-10-10-03)
         "unsaved",         # heard since the last flush to SQLite (not persisted)
         "slim_dirty",      # queued for its map row (StationDB.slim_mark)
+        "_qo_key",         # (is_object, comment) quake_obj was worked out for
+        "_qo",             # and its answer (not persisted)
     )
 
     def __init__(self, callsign: str) -> None:
@@ -1205,6 +1248,8 @@ class StationRecord:
         self.is_object: bool = False
         self.unsaved: bool = True
         self.slim_dirty: bool = False
+        self._qo_key: Optional[tuple] = None
+        self._qo: Optional[bool] = None
 
     def update_from_parsed(self, parsed: dict[str, Any]) -> None:
         """Merge fields extracted from a new APRS packet into this record."""
@@ -1312,6 +1357,20 @@ class StationRecord:
         # stays what the station's own symbol says
 
     @property
+    def quake_obj(self) -> Optional[bool]:
+        """True for an earthquake Object, None otherwise: None is dropped
+        from the map row, so only those rows carry the key.
+
+        Kept until is_object or the comment changes, which for an object is
+        once: the test is 0.7 s over the registry's 65k objects, and every
+        full build of the map rows (each start, the 15-minute audit) asks."""
+        k = (self.is_object, self.comment)
+        if k != self._qo_key:
+            self._qo = True if is_quake_object(self) else None
+            self._qo_key = k
+        return self._qo
+
+    @property
     def online(self) -> Optional[bool]:
         """None if never seen live; True/False based on last_seen age."""
         if self.packet_count == 0:
@@ -1364,6 +1423,7 @@ class StationRecord:
             "last_gate":      self.last_gate,
             "self_beacon":    self.self_beacon,
             "is_object":      self.is_object,
+            "quake_obj":      self.quake_obj,
             "has_db":      self.db_record is not None,
             "online":      online,
             "first_seen":  int(self.first_seen),
@@ -2445,7 +2505,11 @@ class StationDB:
     _SLIM_FIELDS = (
         "callsign", "type", "icon", "symbol", "symbol_table",
         "symbol_overlay", "city", "district", "locator", "lat", "lon",
-        "freq_mhz", "ai_org", "online", "last_seen",
+        "freq_mhz", "ai_org",
+        # Only an earthquake Object carries it (F-2026-12-05-02): the map
+        # hides those unless asked to show them.
+        "quake_obj",
+        "online", "last_seen",
         # last_seen_ago_s is deliberately NOT here: it is last_seen subtracted
         # from now, and it cost 83 KB of a 1.24 MB response to send a number
         # the client can work out from the field beside it. to_dict() still
@@ -3018,12 +3082,13 @@ class StationDB:
 
     def slim_clusters(
         self, bbox: "tuple[float, float, float, float]", cell_deg: float,
-        max_age_s: float,
+        max_age_s: float, quake_obj: bool = True,
     ) -> "tuple[list[dict[str, Any]], int]":
         """The map's badges below zoom 9 (2026-10-10): every station of the
         box heard within max_age_s, bucketed on a cell_deg grid. Returns
         ([{"n", "lat", "lon"} per bucket, a lone station as its own slim row
-        with n=1], stations counted).
+        with n=1], stations counted). quake_obj=False leaves earthquake
+        Objects out of the count as well as the map (F-2026-12-05-02).
 
         Until now the browser bucketed `/api/stations?limit=3000&bbox=`, most
         recently heard first. Over Europe that was the last two minutes - about
@@ -3049,6 +3114,8 @@ class StationDB:
             lat, lon = r.get("lat"), r.get("lon")
             if (lat is None or lon is None
                     or not (s <= lat <= n and w <= lon <= e)):
+                continue
+            if not quake_obj and r.get("quake_obj"):
                 continue
             total += 1
             k = (math.floor(lat / cell), math.floor(lon / cell))

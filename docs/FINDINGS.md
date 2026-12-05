@@ -9876,3 +9876,53 @@ the origin); fails on v3.3.38.
 **Live, v3.3.39** (deployed 5 December 08:41): the operator reloaded the map in
 the same Chrome and the tiles came back. The change fixed the operator's view; which
 setting stripped the Referer there was not identified.
+
+## F-2026-12-05-02 — earthquake Objects from several stations covered the map, on top of its own USGS layer
+
+**Source:** operator, 2026-12-05, from a screenshot of Turkey: a station's
+quake objects were too many and not needed on this map.
+
+**Measured** (live registry, 5 December):
+
+- 285 quake objects heard in 24 h, 68 of them over Turkey, out of 13,973
+  objects. 4,745 of the 65,792 stored objects are quake reports.
+- At least four sources turn the same catalogues into objects: Turkish
+  `EQxxxxxxx` objects with the `\!` (emergency) symbol and Kandilli-style text
+  (`M2.9 KUCUKLU-DOGANSEHIR (MALATYA) D:6.2`), `hhmmss-01` objects with `\Q`
+  (`EQM=3.4 BOLU ...`), the worldwide `hhmmssqMM` feed via `TCPIP/QUAKE-6`
+  (`Q 4.4 69.317km Dec03 ...`) and USGS-text objects (`Earthquake 5.4 | 21 km
+  ESE of Tosya`). Each quake gets a new object name and none is killed, so
+  each stays on the map for its 24 h. Many are below M2.5.
+- The map's own quake information is USGS: the `4.5_day` context of silence
+  alerts and the M5.5+ quake-watch rings.
+- One source sends `\!`, which is EMERGENCY in the symbol table; `\Q` is the
+  quake symbol.
+
+**Change, v3.3.40:** `is_quake_object()` marks an Object (never a station)
+whose text, after the object header, has a quake word (whole words: earthquake,
+quake, deprem, seism-, sism-, terremoto, erdbeben), a magnitude (`M2.9`,
+`M=3.4`, `ML 2.0`, `MAG:3.5`, `Magnitud 3`) or, with the `\Q` symbol, the
+QUAKE feed's `4.4 69.3km` shape. Map rows carry `quake_obj`. The map hides
+those rows unless the legend's "Show earthquake objects" is ticked (remembered
+in the browser), and `/api/clusters?quake_obj=0` leaves them out of the badge
+counts. The station list, search, silence detection (objects were already
+excluded) and the per-station page are unchanged.
+
+**The first version was wrong:** "quake" without a word boundary took 48
+traffic and fire objects of Quakertown, PA. With whole words, none of the
+4,745 matches lacks a magnitude, "earthquake" or the QUAKE shape except 31
+Greek `Seismos 1.1R` objects, which are quakes.
+
+**Not hidden:** stations that beacon quake text (`STN186-3` "EQ M2.0 ...", a
+seismograph's beacon), a Winlink gateway object that uses `\Q`, and quake
+objects in a wording the test does not know.
+
+**Cost:** the test is 0.7 s over the registry; the answer is kept per record
+until `is_object` or the comment changes (once, for an object), so full
+builds of the map rows (start, 15-minute audit) pay it once per object. Two
+slots per record. A visitor who wants them ticks one box.
+
+**Check:** `check_map_quake_objects` (8 real quake formats taken, 2 stations
+and 5 other objects refused, Quakertown included; the row key; the badge
+count; the endpoint's parameter and ETag; the page's default and filters);
+fails 11 ways on v3.3.39.

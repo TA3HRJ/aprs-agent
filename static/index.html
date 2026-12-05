@@ -1033,6 +1033,7 @@ body.public #about-gw-link{display:none!important}
       <span><i style="background:repeating-linear-gradient(90deg,#8a8a8a 0 2px,transparent 2px 5px);height:3px;vertical-align:2px"></i><em data-i="leg_prop_suspect">Grey dotted: suspect - position jump or balloon</em></span>
       <span><em data-i="leg_window">Badges: stations heard in the last 24 h · Close up: every station heard, fainter the longer it has been silent (1-10 days half, older faint)</em></span>
       <label class="leg-opt"><input type="checkbox" id="leg-suspect" checked><em data-i="leg_show_suspect">Show suspect links</em></label>
+      <label class="leg-opt"><input type="checkbox" id="leg-quakeobj"><em data-i="leg_show_quakeobj">Show earthquake objects</em></label>
     </div>
     <div class="map-timeline" id="map-timeline" hidden>
       <button class="tl-btn" id="tl-play" onclick="tlPlay()">▶</button>
@@ -1263,7 +1264,7 @@ const S={en:{
   miss_hint:"— no APRS signal since the time shown. Not a confirmed emergency.",
   miss_since:"no signal for",miss_total:"({t} in all)",miss_all:"show all {t}",miss_recent:"last 7 days only",miss_by_cell:"group by square",miss_by_time:"sort by time",
   leg_prop1:"Opening < 600 km",leg_prop2:"600–1200 km",leg_prop3:"> 1200 km",
-  leg_prop_young:"Faint: gate too new to have a normal",leg_show_suspect:"Show suspect links",leg_prop_suspect:"Grey dotted: suspect - position jump or balloon",
+  leg_prop_young:"Faint: gate too new to have a normal",leg_show_suspect:"Show suspect links",leg_show_quakeobj:"Show earthquake objects",leg_prop_suspect:"Grey dotted: suspect - position jump or balloon",
   prop_link:"Realised RF link — possible band opening",
   tl_live:"Live",tz_local:"local",
   own_station:"your station",
@@ -1429,7 +1430,7 @@ const S={en:{
   miss_hint:"— gösterilen saatten beri APRS sinyali yok. Teyit edilmiş bir acil durum değildir.",
   miss_since:"sinyal yok:",miss_total:"(toplam {t})",miss_all:"{t} istasyonun tümünü göster",miss_recent:"yalnızca son 7 gün",miss_by_cell:"kareye göre grupla",miss_by_time:"zamana göre sırala",
   leg_prop1:"Açılma < 600 km",leg_prop2:"600–1200 km",leg_prop3:"> 1200 km",
-  leg_prop_young:"Soluk: gate'in henüz bir olağanı yok",leg_show_suspect:"Şüpheli bağlantıları göster",leg_prop_suspect:"Gri noktalı: şüpheli - konum sıçraması veya balon",
+  leg_prop_young:"Soluk: gate'in henüz bir olağanı yok",leg_show_suspect:"Şüpheli bağlantıları göster",leg_show_quakeobj:"Deprem object'lerini göster",leg_prop_suspect:"Gri noktalı: şüpheli - konum sıçraması veya balon",
   prop_link:"Gerçekleşmiş RF linki — olası bant açılması",
   tl_live:"Canlı",tz_local:"yerel",
   own_station:"kendi istasyonun",
@@ -2043,6 +2044,23 @@ let mapClusterMode=false;
 // ones are what the badge one zoom out counted.
 const MAP_WINDOW_S=86400,MAP_FADE_S=10*86400;
 function staAgeOpacity(r){const a=Date.now()/1000-(r.last_seen||0);return a<=MAP_WINDOW_S?1:a<=MAP_FADE_S?0.55:0.3}
+// Earthquake Objects (F-2026-12-05-02): several stations turn the same
+// catalogues into objects, each quake under a new name, hundreds a day, many
+// below M2.5. The quake layer here is USGS's; these are hidden unless asked
+// for, and the badges then do not count them (quake_obj=0 to /api/clusters).
+let mapShowQuakeObj=false;
+try{mapShowQuakeObj=localStorage.getItem('aprs.showQuakeObj')==='1'}catch(e){}
+function mapShown(r){return mapShowQuakeObj||!r.quake_obj}
+document.addEventListener('change',e=>{
+  if(!e.target||e.target.id!=='leg-quakeobj')return;
+  mapShowQuakeObj=e.target.checked;
+  try{localStorage.setItem('aprs.showQuakeObj',mapShowQuakeObj?'1':'0')}catch(x){}
+  if(!map)return;
+  clearStaMarkers();
+  if(mapClusterMode&&map.getZoom()<9)fetchClusters(true);
+  else if(mapClusterMode)drawViewport();
+  else renderMap();
+});
 function addStaMarker(r){
   mapMarkers[r.callsign]=L.marker([r.lat,r.lon],{icon:mapIcon(r),title:r.callsign,opacity:staAgeOpacity(r)})
     .addTo(map).bindPopup(mapPopup(r));
@@ -2053,7 +2071,8 @@ function clearStaMarkers(){
 }
 function renderMap(){
   if(!map)return;
-  const pts=staData.filter(r=>r.lat!==null&&r.lat!==undefined&&r.lon!==null&&r.lon!==undefined);
+  const cb=$('leg-quakeobj');if(cb)cb.checked=mapShowQuakeObj;
+  const pts=staData.filter(r=>r.lat!==null&&r.lat!==undefined&&r.lon!==null&&r.lon!==undefined&&mapShown(r));
   if(!mapFitted&&pts.length){
     map.fitBounds(L.latLngBounds(pts.map(r=>[r.lat,r.lon])).pad(0.15),{maxZoom:9});
     mapFitted=true;
@@ -2102,13 +2121,13 @@ async function fetchClusters(force){
   const cell=360/Math.pow(2,map.getZoom()+3);   // bucket size shrinks as you zoom in
   const b=map.getBounds().pad(0.2);
   const box=b.getSouth().toFixed(2)+','+b.getWest().toFixed(2)+','+b.getNorth().toFixed(2)+','+b.getEast().toFixed(2);
-  const key=box+'|'+cell;
+  const key=box+'|'+cell+'|'+(mapShowQuakeObj?1:0);
   if(!force&&key===clKey&&clData){drawClusters();return}
   clBusy=true;
   try{
     const o={headers:{}};
     if(key===clKey&&clEtag)o.headers['If-None-Match']=clEtag;
-    const res=await net(fetch('/api/clusters?max_age='+MAP_WINDOW_S+'&cell='+cell+'&bbox='+box,o));
+    const res=await net(fetch('/api/clusters?max_age='+MAP_WINDOW_S+'&cell='+cell+'&quake_obj='+(mapShowQuakeObj?1:0)+'&bbox='+box,o));
     if(res.status!==304){
       clEtag=res.headers.get('ETag');
       const r=await net(res.json());
@@ -2183,6 +2202,7 @@ function drawViewport(){
   const groups={};
   for(const r of (vpData||[])){
     if(r.lat===null||r.lat===undefined||r.lon===null||r.lon===undefined)continue;
+    if(!mapShown(r))continue;
     const k=r.lat.toFixed(5)+','+r.lon.toFixed(5);
     (groups[k]=groups[k]||[]).push(r);
   }
