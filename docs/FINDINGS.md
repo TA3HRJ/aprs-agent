@@ -9959,3 +9959,43 @@ not serve messages.
 opened or refreshed, as the "Kept" view already does.
 
 **Check:** `check_message_history` item 10; fails 3 ways on v3.3.41.
+
+## F-2026-12-05-04 — the pseudonym rule held only in the file, not in its history; the history is rewritten
+
+**Source:** an entry written the same day named another station. Removing
+that name from the history meant looking at the history.
+
+**Measured, before the rewrite:**
+
+- The pseudonym pass of 2026-10-19 changed the file but did not rewrite the
+  history: the 185 stations it pseudonymised were still named in every
+  earlier commit of `docs/`.
+- After that pass, 30 more stations had been named in `docs/`, commit
+  messages and a tag message. Nothing checked the rule.
+- About 30 places in `docs/` quoted the operator's own words as the source
+  of a finding.
+- The operator's private e-mail address was in 322 commit author fields, in
+  the old About credit line, in one check's fixture and in one finding.
+
+**Changed, 2026-12-05, history rewritten with the operator's consent
+(git-filter-repo, force push of `master` and all 321 tags):**
+
+- every third-party callsign in `docs/`, in commit messages and in tag
+  messages became its STNnnn pseudonym (STN187-STN216 added);
+- the operator's quoted words became short neutral paraphrases;
+- the private address became the GitHub noreply ID in author fields and
+  credit lines, and an example address in the fixture and the finding;
+- two GitHub release notes had the same callsign mapping applied.
+
+Commit hashes changed from the first `docs/` commit onwards; tag names did
+not. 603 commits (one became empty and was dropped). Code and test files
+under `tools/` and `extensions/` still name some stations: they were outside
+the agreed scope.
+
+**Not in our control:** GitHub can still serve the old commits by hash until
+it collects them, and any existing clone or fork keeps them. Only GitHub
+Support can purge cached views.
+
+**Check:** `check_findings_pseudonyms` fails on a callsign-shaped token in
+FINDINGS.md that is not a pseudonym, our own, or a listed public source,
+example or non-callsign; it fails 17 ways on the pre-rewrite file.
