@@ -9839,3 +9839,36 @@ request, the first answer took 42 ms, newest station heard 14 s before. Then
 three requests every 2 s for five minutes: 4 of 375 answers over 0.5 s, all
 Europe clusters (v3.3.37 before it: 12 of 303, part of it with a WebSDR
 listener). First audit, 00:23:06: 0 differences; no fallback to a full build.
+
+## F-2026-12-05-01 — OpenStreetMap's "Access blocked" picture in every map tile
+
+**Source:** the operator, 5 December, map.aprsagent.com in Chrome: every tile
+was OSM's "Access blocked — App is not following the tile usage policy" image,
+also after a reload.
+
+**Measured:** `tile.openstreetmap.org` answers a request with a browser
+User-Agent and no Referer with HTTP 200, 6,725 bytes, `cache-control:
+no-cache`, `x-blocked: No referer sent. Access denied.` — that picture. With
+`Referer: https://map.aprsagent.com/` (or `http://127.0.0.1:8082/`) the real
+tile. The site sends `Referrer-Policy: strict-origin-when-cross-origin`, which
+does send the origin. A page whose policy is `no-referrer` gets the blocked
+answer to a plain `fetch`; the same request with
+`referrerPolicy: 'strict-origin-when-cross-origin'` gets the tile.
+
+**Not reproduced:** in the two Chrome instances on the operator's PC and in a
+separate browser, the map loaded normal tiles; Leaflet `<img>` tiles came back
+normal even with `referrerPolicy='no-referrer'` on the element. So the cause in
+the operator's view is not shown. The OSM wiki (edited 12 November 2026) lists
+anti-tracker or antivirus software stripping Referer, a changed Firefox
+`network.http.sendRefererHeader`, and scraping or rate blocks.
+
+**Change, v3.3.39:** the tile layer sets `referrerPolicy:
+'strict-origin-when-cross-origin'`, which overrides a no-referrer default of
+the browser or page, and asks `https://tile.openstreetmap.org/` only: the
+policy says "Use exactly" that URL, and other hostnames "may be slower or
+withdrawn without notice". The a/b/c subdomains are gone.
+
+**Cost:** none measured; one host instead of three (HTTP/2 multiplexes it).
+
+**Check:** `check_map_tiles` (one tile layer, that host, a policy that sends
+the origin); fails on v3.3.38.

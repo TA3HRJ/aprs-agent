@@ -1868,7 +1868,12 @@ function initMap(){
   // band (AUDIT-2026-10-08 U1). East-west stays open; the tiles wrap.
   map=L.map('map',{maxBounds:[[-85.06,-1080],[85.06,1080]],maxBoundsViscosity:1})
     .setView([39.0,35.0],6);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+  // F-2026-12-05-01: OSM answers a tile asked without a Referer with its
+  // "Access blocked" image. A browser or privacy setting that defaults to
+  // no-referrer stripped it; the policy on the tile itself overrides that.
+  // One host: the a/b/c subdomains are deprecated by the tile policy.
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+    referrerPolicy:'strict-origin-when-cross-origin',
     maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(map);
   // F-2026-10-10-03: + and - but nothing said how far anything was. Under the
