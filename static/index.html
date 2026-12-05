@@ -236,7 +236,9 @@ body.public .stat-bar .cell.diag{display:none!important}
 /* Sits above the alert list and deliberately does not look like it: an alert
    is something we measured, this is us admitting we cannot measure. Amber, not
    red — nothing out there is known to be wrong. */
-.map-legend .leg-opt{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.map-legend .leg-opt{display:inline-flex;align-items:center;gap:4px;cursor:pointer;pointer-events:auto}
+/* F-2026-12-05-02: the legend lets clicks through to the map; without the
+   line above, its checkboxes could not be ticked on a desktop since v3.2.165. */
 .map-legend .leg-opt input{margin:0}
 .deaf-bar{padding:7px 14px;border-bottom:1px solid var(--border2);font-size:12px;
   background:rgba(245,194,17,.12);color:#f5c211;line-height:1.45}

@@ -9926,3 +9926,12 @@ slots per record. A visitor who wants them ticks one box.
 and 5 other objects refused, Quakertown included; the row key; the badge
 count; the endpoint's parameter and ETag; the page's default and filters);
 fails 11 ways on v3.3.39.
+
+**Addendum, v3.3.41** (same day, found checking v3.3.40 live): the new box
+could not be ticked on a desktop, and neither could "Show suspect links",
+since it was added in v3.2.165. The legend has `pointer-events:none` (v3.2.19,
+so the map can be dragged under it) and `.leg-opt` never took the clicks back;
+only the phone legend, opened with its button, set `pointer-events:auto`.
+`.leg-opt` now does. `check_ui_audit` looked for the suspect box's markup, not
+for whether it could be clicked; `check_map_quake_objects` item 6 fails on
+v3.3.40.

@@ -20,6 +20,9 @@ What must hold (no network):
   5. static/index.html: a legend checkbox, off unless remembered on; the
      clusters request carries quake_obj; renderMap and drawViewport skip
      hidden rows
+  6. the legend's checkboxes take clicks: the legend itself lets them
+     through to the map, and the suspect-links box could not be ticked on a
+     desktop from v3.2.165 to v3.3.40
 
 Usage:  python tools/check_map_quake_objects.py
 Exit code 1 on failure.
@@ -159,6 +162,12 @@ def main() -> int:
     dv = re.search(r"function drawViewport\(\)\{(.*?)\n\}", page, re.S)
     if not dv or "mapShown(r)" not in dv.group(1):
         p.append("5: drawViewport draws hidden quake objects")
+
+    # 6: the legend passes clicks to the map (pointer-events:none); its
+    # checkboxes must take them back, or they cannot be ticked on a desktop
+    opt = re.search(r"\.map-legend \.leg-opt\{([^}]*)\}", page)
+    if not opt or "pointer-events:auto" not in opt.group(1):
+        p.append("6: the legend's checkboxes cannot be clicked on a desktop")
 
     for x in p:
         print("FAIL", x)
