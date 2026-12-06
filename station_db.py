@@ -479,6 +479,40 @@ def is_quake_object(rec) -> bool:
             and bool(_QUAKE_Q_RE.search(text)))
 
 
+# From this magnitude the map shows a quake Object without being asked, with
+# the quake symbol whatever symbol it came with (F-2026-12-06-01). The page
+# has the same number.
+QUAKE_MAP_MIN_MAG = 4.0
+
+# The magnitude a quake Object states (F-2026-12-06-01), in the order the
+# formats were found: "M2.9", "EQM=3.4", "ML 2.0"; "MAG:3.5", "Magnitud 3";
+# a quake word then the number ("Earthquake 5.4", "Seismos 1.1R"); the QUAKE
+# feed's " 4.4 69.317km". One digit before the point: "Terremoto 2026" is
+# not a magnitude.
+_QUAKE_MAGNUM_RES = (
+    re.compile(r"(?:^|[\s!Q])M[LDWwbs]?\s*=?\s*(\d(?:\.\d+)?)(?!\d)"),
+    re.compile(r"\bmag(?:nitud\w*)?\s*[:=]?\s*(\d(?:\.\d+)?)(?!\d)",
+               re.IGNORECASE),
+    re.compile(r"\b(?:(?:earth\s*)?quakes?|deprem\w*|seism\w*|sism[aio]\w*"
+               r"|terremoto\w*|erdbeben)\s*[:=]?\s*(\d(?:\.\d+)?)(?!\d)",
+               re.IGNORECASE),
+    re.compile(r"^\s*(\d(?:\.\d+)?)\s+\d[\d.]*\s*km\b"),
+)
+
+
+def quake_magnitude(rec) -> Optional[float]:
+    """The magnitude a quake Object states, or None when it states none
+    that can be read. Only asked of what is_quake_object() took."""
+    c = getattr(rec, "comment", "") or ""
+    m = _OBJ_HEAD_RE.match(c)
+    text = c[m.end():] if m else c
+    for rx in _QUAKE_MAGNUM_RES:
+        g = rx.search(text)
+        if g:
+            return float(g.group(1))
+    return None
+
+
 # The payload of an NWS product, past the addressee:
 #   :NWS-WARN :182230z,SVR_STORM,PAC023,PAC047,PAC083{G30AA
 #            issued ^^^^^^^  ^^^^^^^^^ product   ^^^^^^ FIPS areas
@@ -1276,6 +1310,7 @@ class StationRecord:
         "slim_dirty",      # queued for its map row (StationDB.slim_mark)
         "_qo_key",         # (is_object, comment) quake_obj was worked out for
         "_qo",             # and its answer (not persisted)
+        "_qm",             # and the magnitude it states (not persisted)
     )
 
     def __init__(self, callsign: str) -> None:
@@ -1341,6 +1376,7 @@ class StationRecord:
         self.slim_dirty: bool = False
         self._qo_key: Optional[tuple] = None
         self._qo: Optional[bool] = None
+        self._qm: Optional[float] = None
 
     def update_from_parsed(self, parsed: dict[str, Any]) -> None:
         """Merge fields extracted from a new APRS packet into this record."""
@@ -1455,11 +1491,23 @@ class StationRecord:
         Kept until is_object or the comment changes, which for an object is
         once: the test is 0.7 s over the registry's 65k objects, and every
         full build of the map rows (each start, the 15-minute audit) asks."""
+        self._qo_check()
+        return self._qo
+
+    @property
+    def quake_mag(self) -> Optional[float]:
+        """The magnitude an earthquake Object states, None for anything else
+        or when it states none (F-2026-12-06-01): the map shows a quake
+        object from QUAKE_MAP_MIN_MAG without being asked."""
+        self._qo_check()
+        return self._qm
+
+    def _qo_check(self) -> None:
         k = (self.is_object, self.comment)
         if k != self._qo_key:
             self._qo = True if is_quake_object(self) else None
+            self._qm = quake_magnitude(self) if self._qo else None
             self._qo_key = k
-        return self._qo
 
     @property
     def online(self) -> Optional[bool]:
@@ -1515,6 +1563,7 @@ class StationRecord:
             "self_beacon":    self.self_beacon,
             "is_object":      self.is_object,
             "quake_obj":      self.quake_obj,
+            "quake_mag":      self.quake_mag,
             "has_db":      self.db_record is not None,
             "online":      online,
             "first_seen":  int(self.first_seen),
@@ -2600,6 +2649,9 @@ class StationDB:
         # Only an earthquake Object carries it (F-2026-12-05-02): the map
         # hides those unless asked to show them.
         "quake_obj",
+        # and its magnitude: from QUAKE_MAP_MIN_MAG it is shown all the same
+        # (F-2026-12-06-01)
+        "quake_mag",
         "online", "last_seen",
         # last_seen_ago_s is deliberately NOT here: it is last_seen subtracted
         # from now, and it cost 83 KB of a 1.24 MB response to send a number
@@ -3179,7 +3231,8 @@ class StationDB:
         box heard within max_age_s, bucketed on a cell_deg grid. Returns
         ([{"n", "lat", "lon"} per bucket, a lone station as its own slim row
         with n=1], stations counted). quake_obj=False leaves earthquake
-        Objects out of the count as well as the map (F-2026-12-05-02).
+        Objects out of the count as well as the map (F-2026-12-05-02),
+        those below QUAKE_MAP_MIN_MAG since F-2026-12-06-01.
 
         Until now the browser bucketed `/api/stations?limit=3000&bbox=`, most
         recently heard first. Over Europe that was the last two minutes - about
@@ -3206,7 +3259,8 @@ class StationDB:
             if (lat is None or lon is None
                     or not (s <= lat <= n and w <= lon <= e)):
                 continue
-            if not quake_obj and r.get("quake_obj"):
+            if (not quake_obj and r.get("quake_obj")
+                    and (r.get("quake_mag") or 0) < QUAKE_MAP_MIN_MAG):
                 continue
             total += 1
             k = (math.floor(lat / cell), math.floor(lon / cell))

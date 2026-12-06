@@ -1039,7 +1039,7 @@ body.public #about-gw-link{display:none!important}
       <span><i style="background:repeating-linear-gradient(90deg,#8a8a8a 0 2px,transparent 2px 5px);height:3px;vertical-align:2px"></i><em data-i="leg_prop_suspect">Grey dotted: suspect - position jump or balloon</em></span>
       <span><em data-i="leg_window">Badges: stations heard in the last 24 h · Close up: every station heard, fainter the longer it has been silent (1-10 days half, older faint)</em></span>
       <label class="leg-opt"><input type="checkbox" id="leg-suspect" checked><em data-i="leg_show_suspect">Show suspect links</em></label>
-      <label class="leg-opt"><input type="checkbox" id="leg-quakeobj"><em data-i="leg_show_quakeobj">Show earthquake objects</em></label>
+      <label class="leg-opt"><input type="checkbox" id="leg-quakeobj"><em data-i="leg_show_quakeobj">Show earthquake objects below M4</em></label>
     </div>
     <div class="map-timeline" id="map-timeline" hidden>
       <button class="tl-btn" id="tl-play" onclick="tlPlay()">▶</button>
@@ -1270,7 +1270,7 @@ const S={en:{
   miss_hint:"— no APRS signal since the time shown. Not a confirmed emergency.",
   miss_since:"no signal for",miss_total:"({t} in all)",miss_all:"show all {t}",miss_recent:"last 7 days only",miss_by_cell:"group by square",miss_by_time:"sort by time",
   leg_prop1:"Opening < 600 km",leg_prop2:"600–1200 km",leg_prop3:"> 1200 km",
-  leg_prop_young:"Faint: gate too new to have a normal",leg_show_suspect:"Show suspect links",leg_show_quakeobj:"Show earthquake objects",leg_prop_suspect:"Grey dotted: suspect - position jump or balloon",
+  leg_prop_young:"Faint: gate too new to have a normal",leg_show_suspect:"Show suspect links",leg_show_quakeobj:"Show earthquake objects below M4",leg_prop_suspect:"Grey dotted: suspect - position jump or balloon",
   prop_link:"Realised RF link — possible band opening",
   tl_live:"Live",tz_local:"local",
   own_station:"your station",
@@ -1436,7 +1436,7 @@ const S={en:{
   miss_hint:"— gösterilen saatten beri APRS sinyali yok. Teyit edilmiş bir acil durum değildir.",
   miss_since:"sinyal yok:",miss_total:"(toplam {t})",miss_all:"{t} istasyonun tümünü göster",miss_recent:"yalnızca son 7 gün",miss_by_cell:"kareye göre grupla",miss_by_time:"zamana göre sırala",
   leg_prop1:"Açılma < 600 km",leg_prop2:"600–1200 km",leg_prop3:"> 1200 km",
-  leg_prop_young:"Soluk: gate'in henüz bir olağanı yok",leg_show_suspect:"Şüpheli bağlantıları göster",leg_show_quakeobj:"Deprem object'lerini göster",leg_prop_suspect:"Gri noktalı: şüpheli - konum sıçraması veya balon",
+  leg_prop_young:"Soluk: gate'in henüz bir olağanı yok",leg_show_suspect:"Şüpheli bağlantıları göster",leg_show_quakeobj:"M4 altındaki deprem object'lerini göster",leg_prop_suspect:"Gri noktalı: şüpheli - konum sıçraması veya balon",
   prop_link:"Gerçekleşmiş RF linki — olası bant açılması",
   tl_live:"Canlı",tz_local:"yerel",
   own_station:"kendi istasyonun",
@@ -1907,6 +1907,9 @@ function fitWorldZoom(){
   if(map.getZoom()<z)map.setZoom(z);
 }
 function mapIcon(r){
+  // An earthquake Object is drawn with the quake symbol (\Q) whatever it was
+  // sent with: one source sends \! (EMERGENCY) for M1 tremors (F-2026-12-06-01)
+  if(r.quake_obj)r=Object.assign({},r,{symbol:'Q',symbol_table:'\\',symbol_overlay:''});
   return L.divIcon({html:aprsSym(r),className:'map-sym',iconSize:[24,24],iconAnchor:[12,12],popupAnchor:[0,-10]});
 }
 function mapPopup(r){
@@ -1924,6 +1927,7 @@ function mapPopup(r){
        +'" target="_blank" rel="noopener noreferrer" title="aprs.fi">↗</a>';
   if(r.self_beacon)h+=' <span style="color:#f5c211">&#9733; '+t('own_station')+'</span>';
   h+='<br>'+r.type;
+  if(r.quake_obj&&r.quake_mag!=null)h+=' &middot; M'+esc(String(r.quake_mag));
   if(loc)h+=' &middot; '+loc;
   if(r.freq_mhz)h+='<br>'+fmtFreq(r.freq_mhz)+' MHz';
   const _ago=agoOf(r);
@@ -2054,9 +2058,13 @@ function staAgeOpacity(r){const a=Date.now()/1000-(r.last_seen||0);return a<=MAP
 // catalogues into objects, each quake under a new name, hundreds a day, many
 // below M2.5. The quake layer here is USGS's; these are hidden unless asked
 // for, and the badges then do not count them (quake_obj=0 to /api/clusters).
+// From M4.0 (QUAKE_MAP_MIN_MAG in station_db) they are shown all the same
+// (F-2026-12-06-01); the box adds the smaller ones and those of no stated
+// magnitude.
+const QUAKE_MAP_MIN_MAG=4.0;
 let mapShowQuakeObj=false;
 try{mapShowQuakeObj=localStorage.getItem('aprs.showQuakeObj')==='1'}catch(e){}
-function mapShown(r){return mapShowQuakeObj||!r.quake_obj}
+function mapShown(r){return mapShowQuakeObj||!r.quake_obj||(r.quake_mag||0)>=QUAKE_MAP_MIN_MAG}
 document.addEventListener('change',e=>{
   if(!e.target||e.target.id!=='leg-quakeobj')return;
   mapShowQuakeObj=e.target.checked;

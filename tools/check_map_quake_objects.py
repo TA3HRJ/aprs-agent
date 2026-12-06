@@ -23,6 +23,12 @@ What must hold (no network):
   6. the legend's checkboxes take clicks: the legend itself lets them
      through to the map, and the suspect-links box could not be ticked on a
      desktop from v3.2.165 to v3.3.40
+  7. F-2026-12-06-01, from M4.0 a quake object is on the map unasked, drawn
+     with the quake symbol: quake_magnitude() reads every stored format, a
+     year is not a magnitude; the row carries quake_mag; slim_clusters
+     (quake_obj=False) counts an M5.4 and still not an M2.9; the page shows
+     quake_mag >= QUAKE_MAP_MIN_MAG (the same number as station_db's) and
+     mapIcon() draws a quake object as \\Q
 
 Usage:  python tools/check_map_quake_objects.py
 Exit code 1 on failure.
@@ -169,11 +175,67 @@ def main() -> int:
     if not opt or "pointer-events:auto" not in opt.group(1):
         p.append("6: the legend's checkboxes cannot be clicked on a desktop")
 
+    # 7 ---------------------------------------------------------------
+    want = {"EQ5DEB6BB": 2.9, "050504-01": 3.4, "6000ufap": 5.4,
+            "030102q44": 4.4, "040449q30": 3.0, "47886272": 3.5,
+            "EQ-1.1M": 1.1, "EQ0AC9CEE": 3.0}
+    extra = [   # formats met in the registry on 2026-12-06
+        ("EQ-CAT2.6", "n", ";EQ-CAT2.6*190533z2735.40S\\06728.20Wn Magnitud "
+         "2.6 CATAMARCA | Hs Evento:02:33", 2.6),
+        ("E020053z", "Q", ";E020053z *020053z0658.42S\\12956.18EQ[WARNING] "
+         "9M2QAA Earthquake M5.1 Banda Sea Depth:85.692km", 5.1),
+        ("300047q35", "Q", ";300047q35*300047z3350.71N\\11828.84WQ 3.55 "
+         "10.42km Nov30 8WSW of Hermosa Beach", 3.55),
+        ("YEAR", "Q", ";YEAR     *010000z3800.00N\\02300.00EQTerremoto 2026 "
+         "report", None),
+    ]
+    qm = getattr(station_db, "quake_magnitude", None)
+    if qm is None:
+        p.append("7: station_db has no quake_magnitude()")
+    else:
+        for cs, sym, c in QUAKES:
+            got = qm(rec(cs, sym, c, True))
+            if got != want[cs]:
+                p.append(f"7: {cs} read as M{got}, want M{want[cs]}")
+        for cs, sym, c, w in extra:
+            got = qm(rec(cs, sym, c, True))
+            if got != w:
+                p.append(f"7: {cs} read as M{got}, want M{w}")
+    minmag = getattr(station_db, "QUAKE_MAP_MIN_MAG", None)
+    if minmag != 4.0:
+        p.append(f"7: QUAKE_MAP_MIN_MAG is {minmag}, want 4.0")
+    db = StationDB()
+    big = rec(*QUAKES[2], True, lat=38.0, lon=37.65)
+    for r in (q, s, big):
+        db._stations[r.callsign] = r
+    db._slim_cache = None
+    rows = {r["callsign"]: r for r in db._slim_all()}
+    if rows.get(big.callsign, {}).get("quake_mag") != 5.4:
+        p.append("7: the M5.4 quake object's map row has no quake_mag 5.4")
+    if "quake_mag" in rows.get("TA1AAA", {}):
+        p.append("7: a station's map row carries quake_mag")
+    try:
+        _, n = db.slim_clusters(box, 0.01, 86400, quake_obj=False)
+    except TypeError:
+        n = None
+    if n != 2:
+        p.append(f"7: quake_obj=False counted {n}, want 2 (station + M5.4)")
+    if f"const QUAKE_MAP_MIN_MAG={minmag}" not in page:
+        p.append("7: the page has no QUAKE_MAP_MIN_MAG equal to station_db's")
+    ms = re.search(r"function mapShown\(r\)\{([^\n]*)\}", page)
+    if not ms or "quake_mag" not in ms.group(1) \
+            or "QUAKE_MAP_MIN_MAG" not in ms.group(1):
+        p.append("7: mapShown() hides quake objects from M4 too")
+    mi = re.search(r"function mapIcon\(r\)\{(.*?)\n\}", page, re.S)
+    if not mi or not re.search(r"if\(r\.quake_obj\)[^\n]*symbol:'Q'", mi.group(1)):
+        p.append("7: mapIcon() draws a quake object with the symbol it came "
+                 "with (\\! is EMERGENCY)")
+
     for x in p:
         print("FAIL", x)
     if not p:
-        print("OK  quake objects: recognised, hidden by default, "
-              "left out of the badges")
+        print("OK  quake objects: recognised, hidden below M4 and left out "
+              "of the badges, shown with the quake symbol from M4")
     return 1 if p else 0
 
 

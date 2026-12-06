@@ -10197,3 +10197,43 @@ fault.
 **Check:** none new: no code changed. The Object exclusion is covered by the
 existing silence checks.
 
+
+## F-2026-12-06-01 — earthquake Objects from M4: on the map unasked, with the quake symbol
+
+**Source:** operator, 2026-12-06, after the source sending `\!` (EMERGENCY)
+for every Turkish tremor answered that it would keep its symbol and its
+output as they are: show the quake objects with the quake symbol and hide
+those below M4.0.
+
+**Measured** (live registry, objects heard in the 30 days to 2026-12-06):
+
+- 4,757 quake objects (`is_quake_object`, F-2026-12-05-02); the magnitude
+  each states could be read from 4,634: 1,670 from M4.0, 2,964 below.
+- The 123 without one all come from one worldwide service whose stored
+  comment is its status text, not the quake.
+- The `\!` source: 1,913 objects in 30 days, 417 in the last 7; every one
+  entered APRS-IS from a server (`last_gate` T2...), none through an RF
+  iGate. That does not show it is not also sent on RF: the internet copy
+  arrives first, and a gated RF copy would be dropped as a duplicate.
+- Formats read: `M2.9`, `EQM=3.4`, `ML 2.0`, `MAG:3.5`, `Magnitud 2.6`,
+  `Earthquake 5.4` / `Earthquake M5.1`, `Seismos 1.1R`, the QUAKE feed's
+  `Q 4.4 69.317km`. Range read: M0.2-M7.5.
+
+**Change, v3.3.45:** `quake_magnitude()` reads the stated magnitude (one
+digit before the point, so a year is not one); map rows of quake objects
+carry `quake_mag`. `QUAKE_MAP_MIN_MAG = 4.0` in station_db and the page: from
+there a quake object is shown without the legend box, and counted in the
+badges (`/api/clusters?quake_obj=0`). On the map every quake object is drawn
+with `\Q` whatever symbol it was sent with, and its popup gives the
+magnitude. The legend box now reads "Show earthquake objects below M4" and
+adds the smaller ones and those with no readable magnitude. The station
+list, search and the per-station page still show the symbol as sent.
+
+**Cost:** about 55 more markers worldwide at a time (1,670 in 30 days, each
+on the map for its 24 h); none from the `\!` source below M4. A quake object
+whose magnitude cannot be read stays hidden.
+
+**Check:** `check_map_quake_objects.py` item 7 (each stored format's
+magnitude, a year refused, `quake_mag` on the row, an M5.4 counted and an
+M2.9 not with `quake_obj=0`, the page's threshold equal to station_db's,
+`mapIcon` drawing `\Q`). Fails 7 ways on v3.3.44.
