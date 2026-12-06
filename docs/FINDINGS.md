@@ -10237,3 +10237,63 @@ whose magnitude cannot be read stays hidden.
 magnitude, a year refused, `quake_mag` on the row, an M5.4 counted and an
 M2.9 not with `quake_obj=0`, the page's threshold equal to station_db's,
 `mapIcon` drawing `\Q`). Fails 7 ways on v3.3.44.
+
+
+## F-2026-12-06-02 — the visitor report: 14 days only, the August log kept past the promise, a backup scanner in the hits
+
+**Source:** operator, 2026-12-06, reading the report's "unique visitors per
+day" chart as four calendar days (15-17 Aug and the current day).
+
+**Measured** (VPS, `/usr/local/bin/aprs-stats`, `/var/log/apache2`):
+
+- The report read only a one-off August backfill log and the current log;
+  the 14 rotated logs (`.1`, `.2.gz` .. `.14.gz`) were skipped, so the chart
+  jumped from 17 Aug to the current day. 18 Aug - 21 Nov 2026 had already
+  been deleted by logrotate (`rotate 14`) and cannot be recovered.
+- The site's data section says visits to the site are "Kept 14 days". The
+  August backfill (raw lines, shortened addresses) had been on disk since
+  2026-08-17, three and a half months against that sentence.
+- 23-25 Nov (68k, 114k, 69k hits against ~1.7-6.6k on other days) is one
+  /24 network asking for 7,668 guessed backup paths (`/backup.zip`,
+  `/db.sql`, `/site.tar.gz` ...): 243,490 GETs from 23 to 30 Nov, all 404 or
+  the HTTP-to-HTTPS redirect except 108 for `/` and the map library. Nothing
+  was served that should not be. Visitor counts stayed normal (one browser
+  string, one visitor a day).
+- Internet Archive captures (operator's guess for peaks): 13 requests from
+  its networks on 30 Nov, 15 on 6 Dec, none in the August log; not a cause.
+
+**Change (server, not in this repository):** `aprs-stats` reads the rotated
+logs. The operator chose to keep only per-day counts beyond 14 days, not raw
+lines: `/usr/local/bin/aprs-stats-daily` (run first by `aprs-stats`) counts
+each finished day once with the report's own goaccess options, unique
+visitors, hits, top 10 paths and hosts, no address or browser string, into
+`/var/lib/aprs-stats/daily.json`, and draws `/stats/history.html`. The
+August log was reduced to its counts (140/203/168, two partial days) and
+deleted with the operator's consent. The report and the history page wear
+the aprsagent.com family theme (`/var/www/stats/assets/stats.css`,
+`stats.js`, via goaccess `--html-custom-css/js`) with a bar linking Panel,
+Rapor and Geçmiş.
+
+**Cost:** ~1 KB a day of counts; ~20 s CPU on the first run, ~1-2 s a day
+after; the report itself still covers 14 days.
+
+**Check:** none in this repository (server scripts). Verified by numbers:
+the stored days equal the report's per-day values (e.g. 02 Dec 148/1,719).
+
+
+## F-2026-12-06-03 — the panel's Stats button opened a new tab
+
+**Source:** operator, 2026-12-06: wanted to move between the admin panel and
+the report by links.
+
+**Measured:** v3.2.157's button called `window.open('/stats/','_blank')`;
+the report had no way back to the panel, so every visit left a report tab.
+
+**Change, v3.3.46:** `#btn-stats` is a plain link to `/stats/` in the same
+tab, still shown only where `/stats/` answers; the report's family bar
+links back (F-2026-12-06-02).
+
+**Cost:** none; middle-click still opens a tab.
+
+**Check:** `check_stats_link.py` item 3 now requires a same-tab link; fails 2
+ways on v3.3.45.

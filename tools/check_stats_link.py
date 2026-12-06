@@ -12,12 +12,19 @@ dead button on every other install. So the button appears only when /stats/
 answers on this origin - a HEAD probe, the redirect left unfollowed so a
 login page does not count as the report.
 
+2026-12-06: the operator wanted to move between the panel and the report by
+links. The report now carries the aprsagent.com family bar with Panel /
+Rapor / Geçmiş links (server side, /var/www/stats/assets), so the panel's
+button became a plain link in the same tab: a new tab per visit left a pile
+of report tabs and no way back but closing them.
+
 What must hold:
 
   1. the header has a Stats button, hidden until the probe succeeds
   2. the probe is a HEAD of /stats/ with redirect:'manual', only off the
      public view, and reveals the button only on r.ok
-  3. the button opens /stats/ in a new tab, without an opener
+  3. the button is a link to /stats/ in the same tab (no target, no
+     window.open), so the report's Panel link leads back
   4. the app itself has no /stats route and no catch-all, so on a plain
      install the probe meets a 404 and the button stays hidden
   5. the label is translated
@@ -37,15 +44,17 @@ ROOT = Path(__file__).resolve().parent.parent
 def main() -> int:
     fails = []
     page = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-    m = re.search(r'<button[^>]*id="btn-stats"[^>]*>', page)
+    m = re.search(r'<(a|button)\b[^>]*id="btn-stats"[^>]*>', page)
     if not m:
         fails.append("the header has no Stats button (#btn-stats)")
     else:
         tag = m.group(0)
         if "hidden" not in tag:
             fails.append("#btn-stats is not hidden by default")
-        if "'/stats/'" not in tag or "noopener" not in tag or "_blank" not in tag:
-            fails.append("#btn-stats does not open /stats/ in a new tab without an opener")
+        if m.group(1) != "a" or 'href="/stats/"' not in tag:
+            fails.append("#btn-stats is not a link to /stats/")
+        if "_blank" in tag or "window.open" in tag or "target=" in tag:
+            fails.append("#btn-stats opens a new tab; the report links back to the panel in the same tab")
     probe = re.search(r"fetch\('/stats/',\{[^}]*\}\)[^;]*btn-stats", page)
     if not probe:
         fails.append("no probe of /stats/ reveals the button")
