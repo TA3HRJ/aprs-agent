@@ -3054,6 +3054,7 @@ class AgentManager:
                 msg["dir"] = direction
                 who = msg["to"] if direction == "rx" else msg["from"]
                 msg["channel"] = self._channel_map.get(who.upper(), "APRS")
+                mark_unanswered(msg)
                 self._messages.append(msg)
                 if self._msg_kept(msg):
                     self._msg_pending.append(msg)
@@ -5490,6 +5491,24 @@ def _json_gz(request: web.Request, data: dict) -> web.Response:
     return resp
 
 
+def mark_unanswered(m: dict) -> dict:
+    """Tag a message to the gateway that the gateway acks and does not answer.
+
+    A sign-off on its own (73, tnx, QRT) or an automatic reply is acked and
+    left unanswered on purpose (F-2026-11-25-01). The ack is not a message,
+    so the Messages tab showed such a row with nothing after it, which reads
+    as a gateway that missed it (F-2026-12-07-01). `noans` names why:
+    "signoff" or "auto". The gateway's own test decides, so the label and
+    the behaviour cannot drift apart.
+    """
+    if m.get("dir") == "rx" and m.get("channel") == "AI" and "noans" not in m:
+        from extensions.ai_gateway_ext import _not_for_answer
+        why = _not_for_answer(m.get("text") or "")
+        if why:
+            m["noans"] = "signoff" if why == "a sign-off" else "auto"
+    return m
+
+
 async def _read_kept(mgr: "AgentManager", limit: int, channel: Optional[str],
                      services: bool = False,
                      since: Optional[int] = None) -> list:
@@ -5536,6 +5555,9 @@ async def _read_kept(mgr: "AgentManager", limit: int, channel: Optional[str],
                 (m.get("to") or "").upper(), m.get("text")) not in seen:
             msgs.append(m)
     msgs.sort(key=lambda m: m.get("ts") or 0)
+    # Stored rows carry no label; the channel is the one fixed above
+    for m in msgs:
+        mark_unanswered(m)
     return msgs
 
 

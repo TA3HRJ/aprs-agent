@@ -10297,3 +10297,29 @@ links back (F-2026-12-06-02).
 
 **Check:** `check_stats_link.py` item 3 now requires a same-tab link; fails 2
 ways on v3.3.45.
+
+
+## F-2026-12-07-01 — a sign-off acked on purpose looked like a missed message in the Messages tab
+
+**Source:** operator, 2026-12-07: "73" among the gateway's received
+messages, with no reply after it; was that a rule?
+
+**Measured** (live `message_history` and journal, 14 days): 29 messages to
+DMWGPT, 3 of them bare sign-offs: one "QRT" on 4 Dec and one "73" on 6 Dec
+that its sender sent twice, 3 minutes apart, under the same message number.
+The journal has "a sign-off, acked, not answered" for both; the repeat was
+acked again (the duplicate path acks before anything else). The rule is
+F-2026-11-25-01 (v3.3.17). The ack is not a message and is not stored, so
+the tab showed the row with nothing after it.
+
+**Change, v3.3.47:** a received gateway message the gateway leaves
+unanswered on purpose carries `noans` ("signoff" or "auto"), set by the
+gateway's own `_not_for_answer`, on the live stream and on stored rows read
+for the kept views; the Messages tab draws a small "acked · no reply" /
+"ack'lendi · cevapsız" label with the reason as its tooltip. Public view
+included: it shows the same channel.
+
+**Cost:** one regex test per received gateway message (about 20 a day,
+a few hundred in a 14-day view); no stored column.
+
+**Check:** `check_noans_label.py`, fails 7 ways on v3.3.46.
