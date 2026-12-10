@@ -165,9 +165,26 @@ def _side_order(addrs: list, avoid: set) -> list:
     return sorted(addrs, key=lambda a: a == _main_peer[0] or a in avoid)
 
 
-async def _resolve(server: str, port: int) -> list:
+# -- Address family ----------------------------------------------------------
+# Measured 2026-12-11 (F-2026-12-11-05): on the VPS every connection over IPv6
+# stopped delivering for about a minute every nine or ten minutes, whichever
+# server it was; the server then dropped it and the packets in between were
+# lost (about 110 reconnects a day). IPv6 pings from the host lost 17 s at the
+# same moment, IPv4 none, and the two runs that happened to land on IPv4 held
+# one connection for 24 hours each. "ipv4" keeps both feeds off IPv6.
+_FAMILIES = {"any": socket.AF_UNSPEC, "ipv4": socket.AF_INET,
+             "ipv6": socket.AF_INET6}
+
+
+def ip_family(config: dict[str, Any]) -> int:
+    """The socket family the config asks for; anything unknown is "any"."""
+    v = str(config.get("ip_family", "any") or "any").strip().lower()
+    return _FAMILIES.get(v, socket.AF_UNSPEC)
+
+
+async def _resolve(server: str, port: int, family: int = 0) -> list:
     infos = await asyncio.get_event_loop().getaddrinfo(
-        server, port, type=socket.SOCK_STREAM)
+        server, port, family=family, type=socket.SOCK_STREAM)
     return [i[4][0] for i in infos]
 
 
@@ -200,7 +217,8 @@ async def _side_feed(config: dict[str, Any], ext_con_store: ConStore,
         writer = None
         pause = 30
         try:
-            addrs = _side_order(await _resolve(server, SIDE_PORT), avoid)
+            addrs = _side_order(
+                await _resolve(server, SIDE_PORT, ip_family(config)), avoid)
             for addr in addrs:
                 try:
                     reader, writer = await asyncio.wait_for(
@@ -341,14 +359,15 @@ async def start_server(config: dict[str, Any], ext_con_store: ConStore) -> None:
         if _side_watch else None)
     try:
         await _main_feed(server, port, callsign, login_line, ext_con_store,
-                         rate_limit_pps)
+                         rate_limit_pps, ip_family(config))
     finally:
         if side_task is not None:
             side_task.cancel()
 
 
 async def _main_feed(server: str, port: int, callsign: str, login_line: str,
-                     ext_con_store: ConStore, rate_limit_pps: int) -> None:
+                     ext_con_store: ConStore, rate_limit_pps: int,
+                     family: int = 0) -> None:
     """The full (or filtered) feed: connect, run, reconnect, forever."""
 
     while True:
@@ -356,7 +375,7 @@ async def _main_feed(server: str, port: int, callsign: str, login_line: str,
 
         try:
             reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(server, port,
+                asyncio.open_connection(server, port, family=family,
                                         happy_eyeballs_delay=CONNECT_STAGGER_S),
                 timeout=CONNECT_TIMEOUT_S)
             print(f"Connected. Logging in as {callsign} ...", file=sys.stderr)

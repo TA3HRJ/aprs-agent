@@ -41,7 +41,7 @@ DEPENDS = {"smtp": ("imap",)}
 # Top-level settings read once, at Start, by the connection or by a loop
 # started with it. A change to one of these is reported, not applied.
 AT_START = ("server", "port", "callsign", "allowed_callsigns", "full_feed",
-            "rate_limit_pps", "repeater_db_path", "monitor", "station_ai",
+            "rate_limit_pps", "ip_family", "repeater_db_path", "monitor", "station_ai",
             "extension_server")
 
 

@@ -10454,3 +10454,49 @@ Seen on map.aprsagent.com: the link present and `display: none`.
 **Cost:** none.
 
 **Check:** `check_public_messages.py` item 6, fails on v3.3.47.
+
+
+**Correction, 2026-12-11 (F-2026-12-11-03):** the periodic bursts were not
+the feed stalling for a few seconds. They were reconnects after the
+connection had been silent for one to two minutes. See F-2026-12-11-05.
+
+
+## F-2026-12-11-05 — over IPv6 the full feed lost about a tenth of all packets
+
+**Source:** operator, 2026-12-11: investigate the stall about every
+nine minutes left open in F-2026-12-11-03.
+
+**Measured** (VPS, packet log, `ss`, ping):
+
+- Every burst was a new login. Over the six hours to 00:24, 28 logins
+  went to a different server each time. Before each one the feed was
+  silent for about 60 s, ending with the server closing the connection,
+  or for 125 s (the 120 s read deadline plus the 5 s retry). The packet
+  log has no line for 10.0% of that time.
+- It was not the agent. A once-a-second watch on the socket
+  (00:34:33 to 00:35:31) showed an empty receive queue and
+  `bytes_received` standing still for 58 s while the event loop ran.
+  Nothing arrived.
+- It was IPv6. Logins per day from 2026-12-03 to 2026-12-10 were
+  39, 124, 128, 120, 116, 15, 1, 105. Every server address in the
+  unstable runs was IPv6. The two daily runs from 2026-12-08 03:31 and
+  2026-12-09 03:31 happened to resolve to IPv4, and each held one
+  connection for 24 hours. During the stall at 00:51:59 an IPv6 ping
+  from the host to a public resolver lost 17 s in a row. An IPv4 ping
+  beside it lost nothing in 986 s.
+- The servers are in different networks and countries. The Telegram
+  long poll timed out in the same minutes. The fault is the host's IPv6
+  path, not APRS-IS.
+
+**Change, v3.3.49:** new setting `ip_family` (`any`, `ipv4` or `ipv6`;
+default `any`). It sets the address family for the main feed's connect
+and the side feed's lookup, and a change to it needs Stop and Start. The
+live config is set to `ipv4`.
+
+**Cost:** none on IPv4. The other outbound connections (Telegram, AI
+providers) still use IPv6 where offered, and they meet the same drops.
+A host-wide IPv4 preference (`gai.conf`) would cover them; it was not
+made. Reporting the IPv6 drops to the hosting provider is the operator's
+call.
+
+**Check:** `check_ip_family.py`, fails 6 ways on v3.3.48.

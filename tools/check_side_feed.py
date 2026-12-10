@@ -251,7 +251,7 @@ async def avoid_main(p: list) -> None:
         ac._main_peer[0] = None            # only the name gives it away
         ac._main_server[0] = "T2MAIN"
 
-        async def resolve(server, port_):
+        async def resolve(server, port_, family=0):
             return ["127.0.0.1", "127.0.0.2"]
 
         real_resolve, real_order = ac._resolve, ac._side_order

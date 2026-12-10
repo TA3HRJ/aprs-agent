@@ -21,7 +21,7 @@ from typing import Any
 
 # Single source of truth for the application version.
 # Imported by aprs_connection.py (for the APRS-IS login banner) and gui.py.
-VERSION = "3.3.48"
+VERSION = "3.3.49"
 
 # The APRS destination ("tocall") on every packet this program sends -
 # message replies, acks, bridged messages, status and the beacon. APRAGT is
@@ -148,6 +148,9 @@ DEFAULTS: dict[str, Any] = {
     "auto_start_agent": False,
     "full_feed": False,
     "rate_limit_pps": 50,
+    # Address family for the APRS-IS connections: "any", "ipv4" or "ipv6".
+    # "ipv4" where the host's IPv6 drops out (F-2026-12-11-05).
+    "ip_family": "any",
     "repeater_db_path": "",
     # Read-only public monitoring page (0 = disabled). Serves Live Log /
     # Stations / Map without any admin endpoints — safe to expose.

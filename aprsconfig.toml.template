@@ -19,6 +19,11 @@ server = "rotate.aprs2.net"
 # APRS-IS port. Standard is 14580 (filtered) or 10152 (full feed).
 port = 14580
 
+# Address family for the APRS-IS connections: "any", "ipv4" or "ipv6".
+# "any" lets the system choose. Set "ipv4" if your host's IPv6 drops out:
+# the server stops sending, then disconnects, and the packets are lost.
+ip_family = "any"
+
 # YOUR amateur radio callsign (required - must have a valid amateur license).
 #
 # This is also the APRS-IS login, and the passcode is derived from the base
