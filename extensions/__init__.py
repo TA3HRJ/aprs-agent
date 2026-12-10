@@ -206,6 +206,7 @@ class ExtensionRegistry:
     """
 
     _extensions: list[Extension] = []
+    _tasks: set = set()
 
     @classmethod
     def register(cls, ext: Extension) -> None:
@@ -226,7 +227,11 @@ class ExtensionRegistry:
         """
         for ext in cls._extensions:
             if ext.is_spawnable:
-                asyncio.create_task(ext.handle(line))
+                # The loop keeps only a weak reference to a task; one that
+                # waits (the gateway's lock, a model call) is held here
+                task = asyncio.create_task(ext.handle(line))
+                cls._tasks.add(task)
+                task.add_done_callback(cls._tasks.discard)
             else:
                 try:
                     result = await ext.handle(line)

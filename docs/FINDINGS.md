@@ -10352,3 +10352,105 @@ removes them (14 days), unless the operator runs it.
 **Cost:** none; one more virtual host in the report.
 
 **Check:** none in this repository (server config).
+
+
+**Correction, 2026-12-11 (F-2026-12-11-01):** the first-day conversion ran
+later the same day at the operator's word: its 870 lines are in the report
+under their own virtual host, and the site's access and error files hold no
+whole address.
+
+
+## F-2026-12-11-02 — the shared Apache error log and the default access log kept whole addresses
+
+**Source:** operator, 2026-12-11, after F-2026-12-11-01: why is the error log
+still open?
+
+**Measured** (VPS): the privacy note says the full address "is in no file".
+Two shared files broke it. The main `error.log` (every vhost without its own
+ErrorLog: the landing, the map, admin, the SDR, the catch-all) wrote each
+refused request with the client's whole address, 503 such lines in the live
+file alone. `other-vhosts-access-log.conf`, Debian's default, logged every
+vhost without its own CustomLog to `other_vhosts_access.log` in full:
+admin.aprsagent.com, the SDR, the catch-all and the old duckdns names. fail2ban
+reads neither (its jails are sshd and postfix-sasl), so nothing depended on
+the whole address.
+
+**Change (server, not in this repository):** `conf-enabled/aprs-privacy-logs.conf`
+replaces the Debian default: `ErrorLog` through a new `/usr/local/bin/aprs-anonerr`
+(every IPv4 address in the line loses its last octet, a peer's IPv6 keeps its
+/48) and the default `CustomLog` through `aprs-anonlog`, which now takes its
+output file as an argument. The game site's own error file was dropped for
+the shared one. 150,095 lines in the existing error and default-access files
+(rotated ones included) were rewritten the same way; a scan finds no whole
+address left. Seen working: a refused request logged as `[client x.x.x.0:port]`.
+
+**Cost:** one more small writer process (about 9 MB). The default files also
+serve another user's app on this server: its addresses in these
+shared files are shortened too; the sites with their own logs (elm-iptv,
+piyano-nota) are untouched.
+
+**Check:** none in this repository (server config).
+
+
+## F-2026-12-11-03 — an answer from the gateway stopped the feed; questions went missing from the history or showed after their answers
+
+**Source:** operator, 2026-12-11: an answer to STN030 in the Messages tab with
+no question before it; then, that questions show after their own answers; then,
+that the gateway's user count must be short by the same.
+
+**Measured** (journal, packet log, `message_history`, v3.3.47):
+
+- The gateway was a blocking extension: `ExtensionRegistry.broadcast` awaited
+  its `handle()`, so the whole feed (logger, station registry, silence
+  detection, the panel) waited for every answer, the model call and the 5 s
+  between parts included. On 2026-12-09 20:50:58 UTC that was 13 s: the packet
+  log has one line between :58 and 20:51:11, then 1,114 in one second.
+- The panel's log queue holds 2,000 writes (two per printed line) and drops the
+  oldest. The burst overflowed it and took the question and the answer's second
+  part with it. Message history and the gateway's user tally are fed from that
+  queue, so neither saw them. In the 14 days the journal and the history both
+  cover, 4 rows were missing: the 2026-12-09 pair and a question and a part
+  from STN249-10 on 2026-12-07.
+- A question that did survive was stored when the logger saw it, after the
+  answer: 22 of 36 stored questions were 4 to 32 s late, so the tab showed
+  them below their answers.
+- Unrelated to the gateway, the packet log has a burst of over 400 lines in one
+  second about every 9 minutes (82 in 1.7 days): something else stalls the
+  feed for several seconds. Not investigated; after this change it can only
+  cost the display, not the record.
+
+**Change, v3.3.48:** the gateway runs beside the feed (spawnable) behind its own
+FIFO lock, so its packets still go one at a time in arrival order and a failure
+still marks it broken; the registry holds references to running tasks.
+`_QueueWriter` copies message lines to a separate deque (20,000) that the
+history reads instead of the display queue.
+
+**Repaired data:** the 4 missing rows were inserted with the times the gateway
+logged; the two questions were added to the user tally (184 -> 186); the 22
+late questions were moved to the gateway's receive time (old values kept on
+the server in `/root/msg-ts-fix-20261211.json`). Losses before 2026-11-26, the
+start of the journal, cannot be found; the tally (since 2026-09-18) may still
+be short by those.
+
+**Cost:** the gateway's work no longer delays anything else; a question that
+arrives while an answer is being made waits for it as before. One task per
+packet for the gateway (about 85 a second, most return at once).
+
+**Check:** `check_gateway_beside_feed.py`, fails 3 ways on v3.3.47.
+
+
+## F-2026-12-11-04 — the About panel's link to the messages was hidden on the public map
+
+**Source:** operator, 2026-12-11: the admin About panel's "see the messages"
+link should be on the public one too, now that the messages are public.
+
+**Measured:** the link's code already served the public page (DMWGPT view,
+since v3.3.43), but a CSS rule from v3.2.128, written when the Messages tab
+was admin-only, still hid it there (`body.public #about-gw-link{display:none}`).
+Seen on map.aprsagent.com: the link present and `display: none`.
+
+**Change, v3.3.48:** the rule is gone; the link opens the public DMWGPT view.
+
+**Cost:** none.
+
+**Check:** `check_public_messages.py` item 6, fails on v3.3.47.

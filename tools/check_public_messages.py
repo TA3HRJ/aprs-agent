@@ -26,6 +26,7 @@ What must hold:
      everything
   6. the page shows the tab on the public page, offers a DMWGPT view, removes
      the two bridge views there and says what is masked, in both languages
+     and the About panel's link to the messages is not hidden there
 
 Usage:  python tools/check_public_messages.py
 Exit code 1 on failure.
@@ -225,6 +226,11 @@ init = page[page.find("document.body.classList.add('public')"):]
 init = init[:init.find("\n  }")]
 if not re.search(r"\['svc','bridges'\][\s\S]*?\.remove\(\)", init):
     fail("page", "the public page keeps the DMW services / Bridge events views")
+# 2026-12-11 (F-2026-12-11-04): the About panel's "see the messages" link
+# was hidden on the public page by a rule from v3.2.128, when the tab was
+# admin-only; v3.3.43 opened the tab and left the rule
+if re.search(r"body\.public\s+#about-gw-link\s*\{\s*display:\s*none", page):
+    fail("page", "the About panel's link to the messages is hidden on the public page")
 for k in ("msg_ai", "msg_pubnote"):
     if len(re.findall(r"\b%s:\"" % k, page)) != 2:
         fail("page", f"{k} is not in both languages")

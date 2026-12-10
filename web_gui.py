@@ -170,14 +170,27 @@ def _gzipped_index(public: bool = False,
 
 class _QueueWriter:
     """Bounded stderr redirect: drops the oldest lines when the browser
-    cannot keep up, so memory stays flat on long unattended runs."""
+    cannot keep up, so memory stays flat on long unattended runs.
 
-    def __init__(self, q: queue.Queue):
+    Message lines also go to `msg_lines`, which the message history reads
+    instead of the display queue. The display may lose lines; the record may
+    not. On 2026-12-09 1,114 packets arrived in one burst after a 13 s stall,
+    the queue (2,000 writes, two per printed line) dropped the oldest, and a
+    question to the gateway never reached the history (F-2026-12-11-03).
+    """
+
+    def __init__(self, q: queue.Queue, msg_lines: "Optional[deque]" = None):
         self._q = q
+        self._msg_lines = msg_lines
 
     def write(self, text: str) -> None:
         if not text:
             return
+        # A message is "::" after the header; a sent line starts "--> ".
+        # Telemetry definitions match too and are sorted out by
+        # _track_messages, as they always were.
+        if self._msg_lines is not None and ("::" in text or "--> " in text):
+            self._msg_lines.append(text if text.endswith("\n") else text + "\n")
         try:
             self._q.put_nowait(text)
         except queue.Full:
@@ -824,6 +837,10 @@ class AgentManager:
             Path(config_path).resolve().with_name("bridge_links.json"))
         self.running = False
         self._log_queue: queue.Queue = queue.Queue(maxsize=2000)
+        # Message lines kept apart from the display queue (_QueueWriter).
+        # About 33 messages a minute on the world feed: 20,000 is ten minutes
+        # of nothing being drained, not a limit a burst can reach.
+        self._msg_lines: deque = deque(maxlen=20000)
         self._ws_clients: Set[web.WebSocketResponse] = set()
         self._public_ws: Set[web.WebSocketResponse] = set()  # read-only viewers
         self._thread: Optional[threading.Thread] = None
@@ -1153,7 +1170,7 @@ class AgentManager:
         self._agent_loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._agent_loop)
         self._stop_event = asyncio.Event()
-        sys.stderr = _QueueWriter(self._log_queue)
+        sys.stderr = _QueueWriter(self._log_queue, self._msg_lines)
         self._started_at = time.time()
         self._pkt_count = 0
         self._unique_count = 0
@@ -3159,6 +3176,17 @@ class AgentManager:
             ],
         }
 
+    def _drain_msg_lines(self) -> str:
+        """Everything written to the message copy since the last call."""
+        out = []
+        dq = getattr(self, "_msg_lines", None)
+        while dq:
+            try:
+                out.append(dq.popleft())
+            except IndexError:
+                break
+        return re.sub(r"\x1b\[[0-9;]*m", "", "".join(out))
+
     async def broadcast_logs(self) -> None:
         while True:
             self._beat = time.time()
@@ -3182,8 +3210,11 @@ class AgentManager:
                     print("[log] tracking failed, log stream continues\n"
                           + traceback.format_exc(), file=sys.__stderr__)
                 payloads.append({"type": "log", "text": text})
+            # From the lossless copy, not from `text` (see _QueueWriter)
+            msg_text = self._drain_msg_lines()
+            if msg_text:
                 try:
-                    new_msgs = self._track_messages(text)
+                    new_msgs = self._track_messages(msg_text)
                 except Exception:
                     new_msgs = []
                     print("[log] message tracking failed\n"

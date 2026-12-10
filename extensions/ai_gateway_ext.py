@@ -1058,6 +1058,8 @@ class AIGateway(Extension):
         self._tg_bot = None
         # sender -> [(ts, question, answer), ...], newest last. Memory only.
         self._history: dict[str, list] = {}
+        # One packet at a time through handle() (see is_spawnable)
+        self._handle_lock = asyncio.Lock()
         # normalised question -> (expiry, the dedup key it was first filed
         # under), so a re-send with a fresh message number finds the original.
         self._text_keys: dict[str, tuple] = {}
@@ -1238,9 +1240,29 @@ class AIGateway(Extension):
     def name(self) -> str:
         return "ai-gateway"
 
+    # Run beside the feed, not in it (F-2026-12-11-03). As a blocking
+    # extension the gateway held every other one - the logger, the station
+    # registry, silence detection, the panel - for the whole of an answer:
+    # the model call and the five seconds between parts, 13 s on 2026-12-09.
+    # The 1,114 packets that piled up arrived in one burst and overflowed the
+    # panel's log queue, which took the question out of the message history.
+    # The lock keeps the gateway's own order exactly as before: one packet at
+    # a time, in arrival order (asyncio.Lock is FIFO), so the dedup, the
+    # buckets and the parts of one answer see what they always saw. handle()
+    # returns nothing to write, so nothing is lost by not awaiting it.
     @property
     def is_spawnable(self) -> bool:
-        return False
+        return True
+
+    async def handle(self, line: str) -> Optional[bytes]:
+        async with self._handle_lock:
+            try:
+                return await self._handle(line)
+            except Exception as e:
+                # what ExtensionRegistry.broadcast does for a blocking one
+                self.error(f"unhandled exception in handle(): {e}")
+                self.mark_broken(f"{type(e).__name__}: {e}")
+                return None
 
     def set_station_db(self, db) -> None:
         self._station_db = db
@@ -2203,7 +2225,7 @@ class AIGateway(Extension):
             if log:
                 self.log(f"TX to {to_call}: {part}")
 
-    async def handle(self, line: str) -> Optional[bytes]:
+    async def _handle(self, line: str) -> Optional[bytes]:
         cfg = self._live_config()
         if not cfg.get("enabled", True):
             return None
