@@ -704,6 +704,11 @@ judged against it since v3.2.34. What the data cannot support is *direction*.
   per-day counts: `aprs-stats-daily` -> `/var/lib/aprs-stats/daily.json`,
   `/stats/history.html`. Theme files `/var/www/stats/assets/`. Not in git
   (F-2026-12-06-02).
+- Since 2026-12-11 `/stats/` also counts the QSO Ready Game site
+  (`qsoready.aprsagent.com`, separate repo `TA3HRJ/qso-ready-game`, linked from the
+  landing's tools): its vhost logs through `aprs-anonlog` like the landing. Its
+  first day (10 Dec) is in a separate file with whole addresses, not in the report
+  (F-2026-12-11-01). A new vhost on this server must use the same `CustomLog` line.
 
 ---
 

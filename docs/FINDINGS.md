@@ -10323,3 +10323,32 @@ included: it shows the same channel.
 a few hundred in a 14-day view); no stored column.
 
 **Check:** `check_noans_label.py`, fails 7 ways on v3.3.46.
+
+
+## F-2026-12-11-01 — the QSO Ready Game site logged whole addresses, outside the visitor report
+
+**Source:** operator, 2026-12-11: "we will see who plays the game in the
+site stats now, won't we?"
+
+**Measured** (VPS, `/var/log/apache2`): `qsoready.aprsagent.com`, set up on
+2026-12-10, logged to its own `qsoready-access.log` in Apache's combined
+format: whole IP addresses, and a file the report never reads. 870 lines on
+its first day: 104 page loads (200), 762 refused (403), almost all scanners
+asking for `/.env`, `/.git/config` and the like; the vhost serves only the
+game page. The landing's promise (visits kept 14 days, addresses shortened
+before they reach the disk) did not hold for this site.
+
+**Change (server, not in this repository):** the vhost's `CustomLog` is the
+landing's: `"|/usr/bin/python3 /usr/local/bin/aprs-anonlog" vhost_combined_lang`.
+New visits go to `aprsagent_access.log` with the address shortened and are
+in `/stats/` and the per-day counts, under their own virtual host. Seen
+working: a request at 23:44 landed as `qsoready.aprsagent.com:443 x.x.x.0`.
+
+**Not done:** rewriting the first day's file (shorten its addresses, add its
+lines to the report) was refused by the session's automatic permission
+check. It and the site's error log keep whole addresses until logrotate
+removes them (14 days), unless the operator runs it.
+
+**Cost:** none; one more virtual host in the report.
+
+**Check:** none in this repository (server config).
