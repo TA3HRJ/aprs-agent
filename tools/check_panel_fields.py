@@ -47,6 +47,9 @@ NO_FIELD = {
     "extensions.logger.log_backups", "extensions.logger.log_compress",
     "extensions.whatsapp.app_secret",
     "extensions.imap.mta_log",
+    # 2026-12-11 (F-2026-12-11-05): a property of the host's network, set
+    # once with the server; a Save keeps it (the stored config is merged)
+    "ip_family",
 }
 
 
