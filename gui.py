@@ -923,7 +923,7 @@ class _AboutDialog:
     """
 
     _DEVELOPERS = [
-        ("TA3HX",  "ta3hx.radio@gmail.com", "https://github.com/TA3HRJ"),
+        ("TA3HX",  "ta3hx@hotmail.com", "https://github.com/TA3HRJ"),
         ("TA3PKS", "ta3pks@mugsoft.io",   None),   # GitHub account gone (2026-10-22)
         ("TA3EKM", None,                   "https://github.com/ArdaYalinOzkan"),
     ]
