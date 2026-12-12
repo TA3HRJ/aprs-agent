@@ -1,6 +1,6 @@
 # APRS-Agent
 
-[![Release](https://img.shields.io/github/v/release/TA3HRJ/aprs-agent)](https://github.com/TA3HRJ/aprs-agent/releases)
+[![Release](https://img.shields.io/github/v/release/TA3HX/aprs-agent)](https://github.com/TA3HX/aprs-agent/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Live worldwide APRS map with regional silence (power-outage) detection, RF
@@ -31,7 +31,7 @@ and no admin endpoints exposed.
 This document describes what is running on the live demo; the download badge
 tracks the latest Windows build, which may be older. For what changed
 between versions, see the
-[Releases](https://github.com/TA3HRJ/aprs-agent/releases) page.
+[Releases](https://github.com/TA3HX/aprs-agent/releases) page.
 
 ---
 
@@ -69,7 +69,7 @@ between versions, see the
 
 ## Quick Start — Windows (.exe)
 
-1. Download the latest release from the [Releases](https://github.com/TA3HRJ/aprs-agent/releases) page
+1. Download the latest release from the [Releases](https://github.com/TA3HX/aprs-agent/releases) page
 2. Extract the zip and run **`aprs-agent-web.exe`** — this is the recommended interface
 3. Enter your callsign in the **Connection** tab and click **Save Config**
 4. Click **▶ Start**
@@ -84,7 +84,7 @@ is not in this zip — see [Desktop GUI — feature freeze](#desktop-gui--featur
 ## Quick Start — Docker (Linux / Windows / macOS)
 
 ```bash
-git clone https://github.com/TA3HRJ/aprs-agent.git
+git clone https://github.com/TA3HX/aprs-agent.git
 cd aprs-agent
 docker compose up -d
 ```
@@ -135,9 +135,9 @@ browser does better. Development continues in the Web GUI.
 **Where to get it:** the Desktop build is published on its own release line and
 is **not** included in the main `aprs-agent-vX.Y.Z.zip`, which carries the CLI and
 the Web GUI. Download it from the newest
-[`*-desktop-final`](https://github.com/TA3HRJ/aprs-agent/releases) release —
+[`*-desktop-final`](https://github.com/TA3HX/aprs-agent/releases) release —
 currently
-[v2.8.3-desktop-final](https://github.com/TA3HRJ/aprs-agent/releases/tag/v2.8.3-desktop-final).
+[v2.8.3-desktop-final](https://github.com/TA3HX/aprs-agent/releases/tag/v2.8.3-desktop-final).
 
 **If you use the Desktop GUI:** keep using it, or switch to `aprs-agent-web.exe`
 and open `http://localhost:8080` — the configuration file is identical and both
@@ -150,7 +150,7 @@ share the same station database.
 **1. Clone or download this repository**
 
 ```bash
-git clone https://github.com/TA3HRJ/aprs-agent.git
+git clone https://github.com/TA3HX/aprs-agent.git
 cd aprs-agent
 ```
 
@@ -258,7 +258,7 @@ beacon_interval_mins = 15
 ### Turkey Repeaters DB
 
 Enriches the Stations tab with location, frequency, tone, and band data for known repeaters.
-Download the latest database from the [Turkey Repeaters](https://github.com/TA3HRJ/turkey-repeaters) project.
+Download the latest database from the [Turkey Repeaters](https://github.com/TA3HX/turkey-repeaters) project.
 
 ```toml
 repeater_db_path = "C:/path/to/repeaters.json"

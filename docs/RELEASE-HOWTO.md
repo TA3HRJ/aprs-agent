@@ -139,7 +139,7 @@ Needs a **fine-grained personal access token**, created at
 
 | field | value |
 |---|---|
-| Repository access | Only select repositories → `TA3HRJ/aprs-agent` |
+| Repository access | Only select repositories → `TA3HX/aprs-agent` |
 | Permissions → Contents | **Read and write** |
 | Expiration | the shortest that covers the job |
 
@@ -161,7 +161,7 @@ curl -sS -X POST ^
   -H "Authorization: Bearer %GH_TOKEN%" ^
   -H "Accept: application/vnd.github+json" ^
   -H "X-GitHub-Api-Version: 2022-11-28" ^
-  https://api.github.com/repos/TA3HRJ/aprs-agent/releases ^
+  https://api.github.com/repos/TA3HX/aprs-agent/releases ^
   -d "{\"tag_name\":\"v3.2.97\",\"name\":\"v3.2.97 - the detector learns what it cannot see\",\"body\":\"...\",\"draft\":true}"
 ```
 
@@ -175,7 +175,7 @@ file rather than typing it:
 
 ```
 python -c "import json,sys;print(json.dumps({'tag_name':'v3.2.97','name':'v3.2.97 - the detector learns what it cannot see','body':open('docs/RELEASE-v3.2.97-draft.md',encoding='utf-8').read(),'draft':True}))" > body.json
-curl -sS -X POST -H "Authorization: Bearer %GH_TOKEN%" -H "Accept: application/vnd.github+json" --data-binary @body.json https://api.github.com/repos/TA3HRJ/aprs-agent/releases
+curl -sS -X POST -H "Authorization: Bearer %GH_TOKEN%" -H "Accept: application/vnd.github+json" --data-binary @body.json https://api.github.com/repos/TA3HX/aprs-agent/releases
 ```
 
 **Attach the zip.** The upload host is `uploads.github.com`, not `api.`, and
@@ -186,13 +186,13 @@ curl -sS -X POST ^
   -H "Authorization: Bearer %GH_TOKEN%" ^
   -H "Content-Type: application/zip" ^
   --data-binary @aprs-agent-v3.2.97.zip ^
-  "https://uploads.github.com/repos/TA3HRJ/aprs-agent/releases/<ID>/assets?name=aprs-agent-v3.2.97.zip"
+  "https://uploads.github.com/repos/TA3HX/aprs-agent/releases/<ID>/assets?name=aprs-agent-v3.2.97.zip"
 ```
 
 **Verify, from outside:**
 
 ```
-curl -s https://api.github.com/repos/TA3HRJ/aprs-agent/releases/latest
+curl -s https://api.github.com/repos/TA3HX/aprs-agent/releases/latest
 ```
 
 The asset's `size` and `browser_download_url` should both be present. A

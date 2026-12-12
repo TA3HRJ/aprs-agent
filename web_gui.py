@@ -3394,7 +3394,7 @@ async def public_llms(request: web.Request) -> web.Response:
         "  stations ever tracked; messages and silence, propagation and hazard",
         "  history for 14 days.",
         "- Software: APRS-Agent, open source (MIT):"
-        " https://github.com/TA3HRJ/aprs-agent",
+        " https://github.com/TA3HX/aprs-agent",
         f"- Atom feed of silence alerts and quake rings: {_public_base(request, cfg)}"
         "feed/silence.atom (?grid=KM,KN41, ?lang=tr)",
         f"- Atom feed of propagation openings: {_public_base(request, cfg)}"
